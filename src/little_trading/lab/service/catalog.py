@@ -523,6 +523,21 @@ def lab_phases(trees: dict) -> dict[str, dict]:
         "schedule": {"kind": "none"},
         "resources": {"threads": 4, "memory_mb": 4096, "timeout_s": 21600},
     }
+    out["s7-insider"] = {
+        "title": "S7: three 5-name strategies ranked by insider buying and selling on Form 4, through the fixed slow layer",
+        "hypothesis": "S7 (docs/lab/cards/s7-insider.md): open-market insider purchases and sales, above all the opportunistic "
+                      "ones (Cohen, Malloy and Pomorski 2012), hold information that lasts months, so a 5-name book of the names "
+                      "with the most net insider buying keeps more money than equal weight at 10,000 SEK (prior: low)",
+        "kind": "experiment",
+        "entry": "little_trading.lab.services.s7_insider",
+        "config": {"learner": "trees", "trees_params": trees, "seeds": [0, 1, 2], "refit_every": 126,
+                   "accounts": [10000, 50000, 250000], "planted_ics": [0.05, 0.1, 0.3], "noise_runs": 200, "planted_runs": 5,
+                   "broker": "avanza-mini", "slippage": 0.0005, "rate": 5, "facts_max_age_hours": 168},
+        "env": "nn",
+        "schedule": {"kind": "none"},
+        # about 36 quarter files and one companyfacts per name; the trees and 400 noise runs take most of the time
+        "resources": {"threads": 4, "memory_mb": 4096, "timeout_s": 21600},
+    }
     out["s3-news-shadow"] = {
         "title": "S3-NEWS scored forward without trading on it: its paper book against whole-share SPY and noise",
         "hypothesis": "S3-NEWS forward (docs/lab/cards/s3-news-shadow.md): the reaction to earnings news keeps beating whole-share SPY "
