@@ -283,3 +283,22 @@ whole-share path: S3 made +94 % gross in B against +98 % net, because a few kron
 live system. Next by the same table is forward shadow scoring of `S3-NEWS` on a new card, which is the user's decision. No tuning after a fail.
 
 **The user chose forward shadow scoring of `S3-NEWS` on 2026-11-02, without trading on it:** card `docs/lab/cards/s3-news-shadow.md`, service `s3-news-shadow` (REQ-000000036), no look at the selection window and no holdout read.
+
+## 11. S7, insider transactions (2026-11-11)
+
+Card `docs/lab/cards/s7-insider.md`, service `s7-insider` (REQ-000000039), run `s7-insider-20261111065858-18fc`, development only,
+written from the run's stored result by the scheduled task `improvingtrading`. 3 variants counted. Checks passed: 32 quarter
+files 2016-2023, none failed; 86,102 P and S transactions of the panel's 273 names; Form 4 coverage 86.7 % to 87.9 % a year.
+**0 of 3 pass T1; none is eligible for a selection look. The card is finished; no tuning after a fail.**
+
+| Strategy | Against champion, mean daily, A [90 %] | B [90 %] | Money over EW, %/yr, A, B | 63-session rank IC (t), A, B | Non-zero scores at reviews | Fees, %/yr, A, B |
+|---|---|---|---|---|---|---|
+| S7-NPR | +0.07 % [-0.07, +0.19] | +0.11 % [+0.01, +0.23] | -1.7, -2.5 | -0.028 (-0.50), +0.006 (+0.20) | 77 % | 2.7, 3.0 |
+| S7-OPP | +0.01 % [-0.18, +0.16] | +0.17 % [+0.06, +0.31] | -19.6, +9.0 | -0.040 (-0.71), -0.020 (-0.61) | 38 % | 2.2, 2.7 |
+| S7-BUY | +0.01 % [-0.17, +0.16] | +0.06 % [-0.02, +0.14] | -17.8, -14.5 | -0.044 (-0.77), +0.011 (+0.29) | 5 % | 2.5, 2.3 |
+
+Noise's 90th percentile of money over EW: +8.2 and +8.2 %/yr fresh, +7.0 and +10.2 %/yr slow; noise passed the champion bar in 13
+and 12 of 200 runs on this 273-name panel. SPY bought once: +28 % and +26 %. What it says: every variant trails equal weight in
+span A and no rank IC is distinguishable from 0, so insider buying and selling as filed did not rank these large caps. S7-BUY is
+mostly the tie-break (5 % non-zero), as the card expected. S7-OPP's span-B gain over EW sits under the noise percentile it would
+also need in span A.
