@@ -39,13 +39,16 @@ def daily_ic(scores: np.ndarray, fwd: np.ndarray, mask: np.ndarray | None = None
     return out
 
 
+MIN_PAIRED = 3  # below this many sessions `paired` measures nothing and returns a mean and t of 0
+
+
 def paired(a: np.ndarray, b: np.ndarray | None = None, overlap: int = 1) -> dict:
     """Mean of `a - b` over the sessions where both exist (or of `a` alone), with t and a two-sided p-value."""
     a = np.asarray(a, float)
     d = a - np.asarray(b, float) if b is not None else a
     d = d[~np.isnan(d)]
     n = len(d)
-    if n < 3:
+    if n < MIN_PAIRED:
         return {"mean": 0.0, "t": 0.0, "p": 1.0, "n": n}
     sd = d.std(ddof=1)
     t = float(d.mean() / (sd / math.sqrt(n)) / math.sqrt(max(1, overlap))) if sd > 0 else 0.0

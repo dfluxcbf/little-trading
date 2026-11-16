@@ -143,10 +143,14 @@ def sessions_covered(rows: list[dict], min_coverage: float) -> list[dict]:
 
 
 def _table(weeks: list[dict]) -> list[str]:
+    """A pair with fewer than `compare.MIN_PAIRED` sessions was not measured: it shows a dash, not a difference of zero."""
     lines = ["| Week | Model | Against | Measure | Sessions | Mean difference | t |", "|---|---|---|---|---|---|---|"]
     for w in sorted(weeks, key=lambda x: (x["week"] != ALL, x["week"], x["model"], x["against"], x["measure"])):
-        lines.append(f"| {w['week']} | {w['model']} | {w['against']} | {w['measure']} | {w['sessions']} | "
-                     f"{w['mean_diff']:+.4f} | {w['t']:+.2f} |")
+        measured = w["sessions"] >= compare.MIN_PAIRED
+        mean, t = (f"{w['mean_diff']:+.4f}", f"{w['t']:+.2f}") if measured else ("–", "–")
+        lines.append(f"| {w['week']} | {w['model']} | {w['against']} | {w['measure']} | {w['sessions']} | {mean} | {t} |")
+    if any(w["sessions"] < compare.MIN_PAIRED for w in weeks):
+        lines += ["", f"– : fewer than {compare.MIN_PAIRED} sessions in the pair, not measured."]
     return lines
 
 

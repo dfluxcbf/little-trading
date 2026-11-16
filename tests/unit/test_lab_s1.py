@@ -508,3 +508,15 @@ def test_shadow_eval_takes_over_a_table_made_by_an_earlier_version(tmp_path):
     SE.run(ctx)
     assert ctx._result["metrics"]["evaluated"] == 1 and ctx._result["metrics"]["flagged"] == 1
     assert "coverage not recorded" in (sdir / "report.md").read_text()
+
+
+# --- REQ-000000041: shadow-eval shows thin pairs as not measured ---
+@pytest.mark.requirement("REQ-000000041")
+def test_a_pair_with_too_few_sessions_shows_a_dash_and_not_a_difference_of_zero():
+    thin = SE.weekly(rows_for(n=2), "trees", 5)
+    assert thin and all(w["sessions"] < compare.MIN_PAIRED for w in thin)
+    text = SE.report(thin, "trees", 60)
+    assert "+0.0000" not in text and "+0.00 |" not in text
+    assert "| all | better | trees | ic | 2 | – | – |" in text and "not measured" in text
+    full = SE.report(SE.weekly(rows_for(), "trees", 5), "trees", 60)
+    assert "| – |" not in full and "not measured" not in full
