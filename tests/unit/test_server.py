@@ -748,6 +748,51 @@ def test_index_server_buys_nothing_when_todays_chart_row_is_empty(tmp_path):
     assert store.query("SELECT price FROM trades")[0]["price"] == pytest.approx(close * 1.0005)
 
 
+@pytest.mark.requirement("REQ-000000012")
+@pytest.mark.requirement("REQ-000000035")
+def test_a_failed_quote_leaves_that_company_out_of_the_round_and_the_rest_trades(tmp_path):
+    make, store, _, fetched, _ = index_server(tmp_path)
+    srv = make(store)
+    srv.catch_up()
+    srv.trader.portfolio["positions"]["BBB"] = position(50.0)
+    store.set_meta("portfolio", srv.trader.portfolio)
+    real = srv._fetch
+
+    def failing(url):
+        if "/chart/BBB?" in url:
+            raise OSError("connection reset")
+        return real(url)
+
+    srv._fetch = failing
+    assert srv.trade_round().startswith("round 1")
+    errors = store.query("SELECT * FROM events WHERE level = 'error' AND kind = 'trade'")
+    assert len(errors) == 1 and errors[0]["message"].startswith("BBB: quote failed, left out of this round")
+    assert json.loads(errors[0]["data"])["error"] == "OSError"
+    assert "BBB" in srv.trader.portfolio["positions"]  # no price of today: a held stock is not sold blind
+    assert not store.query("SELECT * FROM trades WHERE symbol = 'BBB'")
+    assert {r["symbol"] for r in store.query("SELECT symbol FROM decisions")} == {"AAA", "SPY"}
+    assert [(t["symbol"], t["side"]) for t in store.query("SELECT * FROM trades")] == [("SPY", "BUY")]
+
+
+@pytest.mark.requirement("REQ-000000009")
+def test_a_restricted_name_reported_by_the_quote_stops_the_round_instead_of_being_skipped(tmp_path):
+    make, store, _, _, _ = index_server(tmp_path)
+    srv = make(store)
+    srv.catch_up()
+    real = srv._fetch
+
+    def renamed(url):
+        if "/chart/AAA?" in url:
+            raise RestrictedSymbolError("AAA: Volvo Car AB is restricted")
+        return real(url)
+
+    srv._fetch = renamed
+    with pytest.raises(RestrictedSymbolError):
+        srv.trade_round()
+    assert not store.query("SELECT * FROM trades") and not store.query("SELECT * FROM decisions")
+    assert not store.query("SELECT * FROM events WHERE message LIKE '%quote failed%'")
+
+
 class Confident:
     """A model that always says up, so a decision has real votes."""
 
