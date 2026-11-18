@@ -245,7 +245,9 @@ REQ-000000021). `--broker` picks a courtage class; the default is `avanza-mini`.
 
 ## Known limits
 
-- Yahoo endpoints are unofficial and may change or rate-limit; sources are injectable.
+- Yahoo endpoints are unofficial and may change or rate-limit; sources are injectable. A news request answered
+  with HTTP 429 is retried twice (after the Retry-After seconds up to a minute, else 5 then 15 seconds), and a
+  failed company keeps the pause before the next one, so a rate limit is not hammered (REQ-000000042).
 - Historical news is thin: Google News date searches return up to 100 headlines per query and dates only,
   so `news-bayes` starts from a few thousand labelled headlines and improves as the server collects more.
   `run` and `simulate` still have no historical news.

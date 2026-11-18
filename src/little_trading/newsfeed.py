@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import hashlib
 import re
+import time
+import urllib.error
 import urllib.parse
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, timezone
@@ -17,6 +19,17 @@ from .news import score_text
 
 YAHOO = "https://feeds.finance.yahoo.com/rss/2.0/headline?s={symbol}&region=US&lang=en-US"
 GOOGLE = "https://news.google.com/rss/search?q={query}&hl=en-US&gl=US&ceid=US:en"
+RETRY_WAITS = (5.0, 15.0)  # seconds before the 1st and 2nd retry of a rate-limited (HTTP 429) request
+MAX_RETRY_AFTER = 60.0     # a provider's Retry-After is honoured up to this many seconds
+
+
+def retry_after(exc: urllib.error.HTTPError) -> float | None:
+    """The Retry-After seconds of a 429 answer, when it gives a non-negative number."""
+    try:
+        value = float((exc.headers or {}).get("Retry-After", ""))
+    except (TypeError, ValueError):
+        return None
+    return value if value >= 0 else None
 
 
 def news_id(symbol: str, title: str) -> str:
@@ -58,8 +71,23 @@ def query_for(symbol: str, name: str | None) -> str:
 
 
 class NewsCollector:
-    def __init__(self, fetch: Fetcher = http_fetch):
-        self._fetch = fetch
+    def __init__(self, fetch: Fetcher = http_fetch, waits: tuple[float, ...] = RETRY_WAITS, sleep=None):
+        self._raw_fetch = fetch
+        self._waits = waits
+        self._sleep = sleep
+
+    def _fetch(self, url: str) -> bytes:
+        """Fetches `url`. An HTTP 429 is retried after a wait (the Retry-After seconds up to a minute, else `waits`);
+        other errors, and the 429 after the last retry, are raised as they are (REQ-000000042)."""
+        for attempt in range(len(self._waits) + 1):
+            try:
+                return self._raw_fetch(url)
+            except urllib.error.HTTPError as exc:
+                if exc.code != 429 or attempt == len(self._waits):
+                    raise
+                given = retry_after(exc)
+                (self._sleep or time.sleep)(min(given, MAX_RETRY_AFTER) if given is not None else self._waits[attempt])
+        raise AssertionError("unreachable")
 
     def live(self, symbol: str, name: str | None) -> list[dict]:
         """Yahoo's latest headlines plus Google News from the last day."""

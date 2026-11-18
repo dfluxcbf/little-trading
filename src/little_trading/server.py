@@ -355,6 +355,7 @@ class Server:
                 except Exception as exc:
                     self.store.log_error("backfill", f"{sym}: news history {start}..{end} failed", exc)
                     failed.append(sym)
+                    time.sleep(self.config.request_pause)  # a failure keeps the spacing (REQ-000000042)
                     break
                 self.store.set_meta(key, end.isoformat())
                 start = end
@@ -391,6 +392,7 @@ class Server:
                     added += self.store.add_news(self.score_news(self.collector.history(sym, names.get(sym), start, end)))
                 except Exception as exc:
                     self.store.log_error("backfill", f"{sym}: older news {start}..{end} failed", exc)
+                    time.sleep(self.config.request_pause)  # a failure keeps the spacing (REQ-000000042)
                     break
                 end = start
                 self.store.set_meta(key, end.isoformat())
@@ -490,6 +492,7 @@ class Server:
                 n = self.store.add_news(self.score_news(self.collector.live(sym, names.get(sym))))
             except Exception as exc:
                 self.store.log_error("news", f"{sym}: news fetch failed", exc)
+                time.sleep(self.config.request_pause)  # a failure keeps the spacing (REQ-000000042)
                 continue
             per[sym] = n
             added += n
