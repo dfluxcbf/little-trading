@@ -87,7 +87,10 @@ class _Handler(socketserver.StreamRequestHandler):
             out = self.server.sup.handle(req.get("cmd", ""), req.get("args") or {})  # type: ignore[attr-defined]
         except Exception as exc:  # noqa: BLE001
             out = {"ok": False, "error": f"bad request: {exc}"}
-        self.wfile.write((json.dumps(out, default=str) + "\n").encode())
+        try:
+            self.wfile.write((json.dumps(out, default=str) + "\n").encode())
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # the client left before the reply (a timed-out or interrupted command): nothing to answer
 
 
 class _Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):

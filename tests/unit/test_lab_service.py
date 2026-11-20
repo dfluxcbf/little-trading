@@ -475,6 +475,23 @@ def test_the_control_socket_answers_and_refuses_unknown_commands(lab):
     assert labctl.request(sup.layout, "status")["caps"]["threads"] == 8
 
 
+@pytest.mark.requirement(REQ)
+def test_a_client_that_leaves_before_the_reply_does_not_raise_in_the_handler():
+    import socket
+    from types import SimpleNamespace
+
+    from little_trading.lab.service.supervisor import _Handler
+
+    client, served = socket.socketpair()
+    client.sendall(b'{"cmd": "ping"}\n')
+    client.close()  # gone before the lab answers
+    server = SimpleNamespace(sup=SimpleNamespace(handle=lambda cmd, args: {"ok": True, "cmd": cmd}))
+    try:
+        _Handler(served, "", server)  # raised BrokenPipeError before, which landed in lab.log as a traceback
+    finally:
+        served.close()
+
+
 # --- the detached lab process, managed by little-trading ----------------------------------------------------------------
 @pytest.fixture
 def real_lab(tmp_path):
