@@ -873,7 +873,7 @@ def test_the_contact_never_reaches_stdout_metrics_or_files(tmp_path, monkeypatch
 def test_restricted_issuers_are_never_requested(tmp_path, monkeypatch):
     (tmp_path / "restricted.txt").write_text("S3\nname: blocked example\n")
     monkeypatch.setenv(restricted.USER_FILE_ENV, str(tmp_path / "restricted.txt"))
-    lab = Lab(tmp_path, monkeypatch, extra_names=("NVDA", "VOLV-B.ST"), sessions_before=0)
+    lab = Lab(tmp_path, monkeypatch, extra_names=("LAZR", "VOLV-B.ST"), sessions_before=0)
     ctx = lab.run()
     lab.next_day()
     ctx = lab.run()
@@ -882,7 +882,7 @@ def test_restricted_issuers_are_never_requested(tmp_path, monkeypatch):
         cik = FakeEdgar.cik(i)
         assert not any(f"CIK{cik:010d}" in u or f"/data/{cik}/" in u for u in calls), i
     assert ctx._result["metrics"]["status"] == "scored" and ctx._result["metrics"]["restricted_dropped"] == ["S7"]  # S3 and the built-ins never reach the panel
-    banned = {"S3", "S7", "NVDA", "VOLV-B.ST"}
+    banned = {"S3", "S7", "LAZR", "VOLV-B.ST"}
     for table in ("shadow_scores", "s3_names"):
         assert not banned & {s for (s,) in lab.rows(f"SELECT DISTINCT symbol FROM {table}")}, table
     assert lab.rows("SELECT COUNT(DISTINCT symbol) FROM s3_names")[0][0] > 15

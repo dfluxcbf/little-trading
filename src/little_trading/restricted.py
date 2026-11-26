@@ -1,8 +1,8 @@
 """Restricted issuers: companies the app refuses to touch.
 
-The user works in R&D at Volvo Cars, so the employer, the Geely group and its stakes, and known Volvo Cars
-partners carry insider-trading risk under EU MAR. Until the user has checked Volvo Cars' insider policy the
-list is deliberately broad: it over-blocks rather than under-blocks. Built-in entries cannot be removed or
+The user works in R&D at Volvo Cars, so the employer, the Geely group and its stakes, and some Volvo Cars
+suppliers and partners carry insider-trading risk under EU MAR. NVIDIA, Alphabet and Qualcomm are not listed:
+the user decided (2026-11-26) that their access to information puts them at no risk there. Built-in entries cannot be removed or
 overridden; a user file can only add to them.
 
 A symbol is restricted when its ticker root (exchange suffix and share class stripped, so `VOLCAR-B.ST`,
@@ -39,9 +39,6 @@ BUILTIN_ROOTS: dict[str, str] = {
     "RNSDF": "Renault (Geely joint venture)",
     "1619": "DRB-HICOM, Proton (Geely stake)",
     # Known Volvo Cars technology and battery partners
-    "NVDA": "NVIDIA (Volvo Cars partner)",
-    "GOOGL": "Alphabet (Volvo Cars partner)", "GOOG": "Alphabet (Volvo Cars partner)",
-    "QCOM": "Qualcomm (Volvo Cars partner)",
     "300750": "CATL (Volvo Cars battery supplier)", "3750": "CATL (Volvo Cars battery supplier)",
     "373220": "LG Energy Solution (Volvo Cars battery supplier)",
     "LAZR": "Luminar (Volvo Cars partner)",

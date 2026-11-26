@@ -981,8 +981,8 @@ def test_restricted_issuers_are_dropped(run1):
     assert panel.symbols == ["S0", "S2", "S3"] and panel.close.shape == (400, 3) and panel.tradable.shape == (400, 3)
     # the built-in list holds whatever the service asks
     db = run1["base"] / "with-nvda.db"
-    make_live_db(db, T=320, N=3, extra=("NVDA", "VOLV-B.ST"))
-    assert "NVDA" not in Panel.from_db(str(db), restrictions=restricted.load()).symbols
+    make_live_db(db, T=320, N=3, extra=("LAZR", "VOLV-B.ST"))
+    assert "LAZR" not in Panel.from_db(str(db), restrictions=restricted.load()).symbols
     assert not any(s.startswith("VOLV") for s in Panel.from_db(str(db), restrictions=restricted.load()).symbols)
 
 

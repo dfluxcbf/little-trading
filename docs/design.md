@@ -44,9 +44,10 @@ places real orders and holds no brokerage credentials.
 
 ## Restricted issuers
 
-The user works in R&D at Volvo Cars, so the employer, the Geely group and its stakes, and known Volvo Cars
-partners carry insider-trading risk (EU MAR, Volvo Cars' insider policy). Until those details are settled the
-rule is strict and deliberately over-blocks (`restricted.py`):
+The user works in R&D at Volvo Cars, so the employer, the Geely group and its stakes, and some Volvo Cars
+suppliers and partners carry insider-trading risk (EU MAR, Volvo Cars' insider policy). NVIDIA, Alphabet and
+Qualcomm are not restricted: the user decided (2026-11-26) that their access to information puts them at no risk
+there. For the issuers that are listed the rule is strict (`restricted.py`):
 
 - A built-in list matches ticker roots on any exchange and share class (`VOLCAR` covers `VOLCAR-B.ST`), and
   name patterns match the company name Yahoo reports, so a listing missing from the tickers is still caught.

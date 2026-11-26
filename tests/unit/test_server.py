@@ -326,12 +326,12 @@ def test_screener_drops_restricted_small_and_foreign():
     q = lambda sym, name, **kw: {"symbol": sym, "longName": name, "quoteType": "EQUITY", "exchange": "NMS",  # noqa: E731
                                  "regularMarketPrice": 50, "marketCap": 1e11, **kw}
     payload = json.dumps({"finance": {"result": [{"quotes": [
-        q("GOOD", "Good Corp"), q("NVDA", "NVIDIA Corporation"), q("PSNY", "Polestar Automotive"),
+        q("GOOD", "Good Corp"), q("LAZR", "Luminar Technologies"), q("PSNY", "Polestar Automotive"),
         q("TINY", "Tiny Inc", marketCap=1e8), q("CHEAP", "Cheap Inc", regularMarketPrice=2),
         q("FOR", "Foreign plc", exchange="LSE"), q("ETF", "Some Fund", quoteType="ETF")]}]}})
     keep, dropped = U.parse_screener(payload, Restrictions())
     assert keep == ["GOOD"]
-    assert any(d.startswith("NVDA: restricted") for d in dropped) and any(d.startswith("PSNY") for d in dropped)
+    assert any(d.startswith("LAZR: restricted") for d in dropped) and any(d.startswith("PSNY") for d in dropped)
 
 
 @pytest.mark.requirement("REQ-000000015")

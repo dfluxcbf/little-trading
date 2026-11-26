@@ -39,13 +39,13 @@ def chart(name):
 
 @pytest.mark.requirement("REQ-000000009")
 @pytest.mark.parametrize("symbol", ["VOLCAR-B.ST", "VOLCAR-A.ST", "volcar", "VOLV-B.ST", "0175.HK", "GELYY",
-                                    "PSNY", "ZK", "MBG.DE", "NVDA", "GOOGL"])
+                                    "PSNY", "ZK", "MBG.DE", "LAZR", "300750.SZ"])
 def test_builtin_list_matches_any_exchange_and_share_class(symbol):
     assert restricted.BUILTIN.reason(symbol)
 
 
 @pytest.mark.requirement("REQ-000000009")
-@pytest.mark.parametrize("symbol", ["AAPL", "MSFT", "TSLA", "ERIC-B.ST"])
+@pytest.mark.parametrize("symbol", ["AAPL", "MSFT", "TSLA", "ERIC-B.ST", "NVDA", "GOOGL", "GOOG", "QCOM"])
 def test_unrelated_symbols_pass(symbol):
     assert restricted.BUILTIN.reason(symbol) is None
 

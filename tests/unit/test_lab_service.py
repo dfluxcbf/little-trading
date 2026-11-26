@@ -625,7 +625,7 @@ def business_days(start: date, n: int) -> list[date]:
     return out
 
 
-def make_live_db(path: Path, T: int = 420, N: int = 25, seed: int = 1, extra: tuple = ("NVDA",),
+def make_live_db(path: Path, T: int = 420, N: int = 25, seed: int = 1, extra: tuple = ("LAZR",),
                  start: date = date(2025, 1, 2)) -> list[date]:
     """A stand-in for the live database: prices for N companies, SPY (the calendar), the SEK rate and a restricted issuer,
     plus the trading tables a service must never see."""
@@ -637,7 +637,7 @@ def make_live_db(path: Path, T: int = 420, N: int = 25, seed: int = 1, extra: tu
         close = 100 * np.exp(np.cumsum(rng.standard_normal(T) * 0.015))
         con.executemany("INSERT INTO prices VALUES (?,?,?,?,?,?,?)",
                         [(sym, d.isoformat(), c, c * 1.01, c * 0.99, c, 1e7) for d, c in zip(days, close)])
-    con.execute("INSERT INTO news (id, symbol, title) VALUES ('n1', 'S1', 'Headline'), ('n2', 'NVDA', 'Restricted')")
+    con.execute("INSERT INTO news (id, symbol, title) VALUES ('n1', 'S1', 'Headline'), ('n2', 'LAZR', 'Restricted')")
     con.execute("INSERT INTO meta (key, value) VALUES ('portfolio', '{\"cash\": 1}')")
     con.commit()
     con.close()
@@ -677,7 +677,7 @@ def test_the_snapshot_service_copies_only_prices_and_news_without_restricted_iss
     con = sqlite3.connect(f"file:{snap / 'prices.db'}?mode=ro", uri=True)
     assert {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")} == {"prices", "news"}
     syms = {r[0] for r in con.execute("SELECT DISTINCT symbol FROM prices")}
-    assert "NVDA" not in syms and {"S0", "SPY", "SEK=X"} <= syms
+    assert "LAZR" not in syms and {"S0", "SPY", "SEK=X"} <= syms
     assert [r[0] for r in con.execute("SELECT symbol FROM news")] == ["S1"]  # the restricted headline is gone too
     con.close()
     manifest = json.loads((snap / "manifest.json").read_text())
@@ -722,7 +722,7 @@ def test_shadow_champion_scores_each_new_session_once_with_no_look_ahead(tmp_pat
     db = sqlite3.connect(root / "services" / "shadow-champion" / "service.db")
     rows = db.execute("SELECT model, symbol, score, rank FROM shadow_scores WHERE asof=?", (days[-1].isoformat(),)).fetchall()
     mom = {s: sc for m, s, sc, r in rows if m == "momentum"}
-    assert len(mom) == 25 and "NVDA" not in mom and "SPY" not in mom
+    assert len(mom) == 25 and "LAZR" not in mom and "SPY" not in mom
     assert sorted(r for m, s, sc, r in rows if m == "momentum") == list(range(1, 26))
     # momentum is the 20-session return up to the scored day and nothing later
     con = sqlite3.connect(live)
@@ -743,7 +743,7 @@ def test_shadow_champion_scores_each_new_session_once_with_no_look_ahead(tmp_pat
 
 @pytest.mark.requirement(REQ)
 def test_restricted_issuers_are_excluded_by_the_builtin_list():
-    for sym in ("NVDA", "GOOGL", "VOLV-B.ST"):
+    for sym in ("LAZR", "PSNY", "VOLV-B.ST"):
         assert restricted.load().reason(sym)
 
 

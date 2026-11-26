@@ -191,12 +191,12 @@ def test_an_amendment_changes_nothing_before_its_own_filing_date():
 
 @pytest.mark.requirement(REQ)
 def test_restricted_issuers_are_dropped_before_any_request_and_any_score(tmp_path, monkeypatch):
-    nvda = {"acc": "0000000002-19-000001", "filed": date(2019, 3, 1), "cik": 2000, "name": "NVIDIA CORP", "ticker": "NVDA",
+    lazr = {"acc": "0000000002-19-000001", "filed": date(2019, 3, 1), "cik": 2000, "name": "LUMINAR TECHNOLOGIES", "ticker": "LAZR",
             "owners": [1], "rows": [(date(2019, 2, 28), "P", 10, 100.0)]}
     named = {"acc": "0000000003-19-000001", "filed": date(2019, 3, 1), "cik": 3000, "name": "Volvo Car AB", "ticker": "XYZ",
              "owners": [1], "rows": [(date(2019, 2, 28), "P", 10, 100.0)]}
-    fine = {**nvda, "acc": "0000000004-19-000001", "cik": 4000, "name": "Fine Inc", "ticker": "FINE"}
-    rows, form4 = S7.read_quarter(build_zip([nvda, named, fine]), {2000, 3000, 4000}, set(), restricted.load())
+    fine = {**lazr, "acc": "0000000004-19-000001", "cik": 4000, "name": "Fine Inc", "ticker": "FINE"}
+    rows, form4 = S7.read_quarter(build_zip([lazr, named, fine]), {2000, 3000, 4000}, set(), restricted.load())
     assert {x["cik"] for x in rows} == {4000} and {c for c, _ in form4} == {4000}  # dropped by ticker and by name, CIK wanted or not
     rows, _ = S7.read_quarter(build_zip([fine]), {4000}, {4000}, restricted.load())
     assert rows == []  # a CIK the ticker map refused is dropped too
