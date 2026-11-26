@@ -538,6 +538,22 @@ def lab_phases(trees: dict) -> dict[str, dict]:
         # about 36 quarter files and one companyfacts per name; the trees and 400 noise runs take most of the time
         "resources": {"threads": 4, "memory_mb": 4096, "timeout_s": 21600},
     }
+    out["s8-shareholder-yield"] = {
+        "title": "S8: three 5-name strategies ranked by net payout yield from XBRL cash flows, through the fixed slow layer",
+        "hypothesis": "S8 (docs/lab/cards/s8-shareholder-yield.md): cash handed back (dividends plus buybacks, minus new shares) "
+                      "over market value is a slow signal of what management thinks the shares are worth (Boudoukh, Michaely, "
+                      "Richardson and Roberts 2007), so a 5-name book of the highest net payout yields keeps more money than "
+                      "equal weight at 10,000 SEK (prior: low)",
+        "kind": "experiment",
+        "entry": "little_trading.lab.services.s8_shareholder_yield",
+        "config": {"learner": "trees", "trees_params": trees, "seeds": [0, 1, 2], "refit_every": 126,
+                   "accounts": [10000, 50000, 250000], "planted_ics": [0.05, 0.1, 0.3], "noise_runs": 200, "planted_runs": 5,
+                   "broker": "avanza-mini", "slippage": 0.0005, "rate": 5, "facts_max_age_hours": 168},
+        "env": "nn",
+        "schedule": {"kind": "none"},
+        # one companyfacts per name; the trees and 400 noise runs take most of the time
+        "resources": {"threads": 4, "memory_mb": 4096, "timeout_s": 21600},
+    }
     out["s3-news-shadow"] = {
         "title": "S3-NEWS scored forward without trading on it: its paper book against whole-share SPY and noise",
         "hypothesis": "S3-NEWS forward (docs/lab/cards/s3-news-shadow.md): the reaction to earnings news keeps beating whole-share SPY "
