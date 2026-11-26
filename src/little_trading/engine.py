@@ -23,6 +23,12 @@ none is acted on, with the outcome `not_acted`, or `held`, `bought` or `sold` fo
 kept or moved. `Trader._hold_index` is what trades. It sells anything else and buys SPY in whole shares with the cash
 that covers them and their costs, each at a price of today only. SPY is never sold by a stop loss, the maximum hold or
 a score.
+
+`focus`, what `serve` runs by default, never buys SPY and holds one company per book of `BOOKS`: a weekly, two
+monthly and a yearly one, plus a day book for leftover cash, three of them from the fixed list only. A book buys the company ranked first by the models'
+action (BUY above HOLD above SELL) and then by its own momentum. Selling does not depend on the book's period: on every
+day's completed close a holding is sold once it is `trail` below its highest close since it was bought, or when it
+reaches the book's longest hold (20 to 400 sessions). `Trader._hold_focus` is what trades.
 """
 from __future__ import annotations
 
@@ -42,11 +48,12 @@ from .strategy import technical_score
 from .training import ET, MARKET, ModelSet, available_from
 
 VOTE_UNIT = 0.10
+DAY_TREND = 200  # sessions the day book's long uptrend is measured over
 NEWS_HOURS = 72
 NEWS_HALF_LIFE_H = 24.0
 BUY_AT, SELL_AT = 0.15, -0.15
-INDEX, MODELS = "index", "models"
-STRATEGIES = (INDEX, MODELS)
+INDEX, MODELS, FOCUS = "index", "models", "focus"
+STRATEGIES = (FOCUS, INDEX, MODELS)
 
 
 @dataclass
@@ -61,7 +68,8 @@ class TraderConfig:
     max_buys_per_round: int = 1
     max_buys_per_day: int = 2
     cooldown_sessions: int = 2  # a stock sold is not bought back for this many sessions
-    strategy: str = MODELS  # `INDEX` holds SPY and only records the models' decisions; the CLI defaults to it
+    strategy: str = MODELS  # `INDEX` holds SPY and only records the models' decisions; the CLI defaults to `FOCUS`
+    fixed: tuple[str, ...] = ()  # the fixed companies, set by the server: the focus strategy's minimum comes from them
 
 
 def business_days(a: date, b: date) -> int:
@@ -75,6 +83,31 @@ def business_days(a: date, b: date) -> int:
 
 def _clip(x: float) -> float:
     return max(-1.0, min(1.0, x))
+
+
+@dataclass(frozen=True)
+class Book:
+    name: str
+    lookback: int  # momentum: the return from `lookback` to `skip` completed sessions ago
+    skip: int
+    trail: float  # sold this far below the highest close since the buy
+    max_hold: int  # sessions
+    fixed_only: bool
+    drop: float = 0.0  # above 0: the day book, buying only after a one-session fall this deep in a long uptrend
+
+
+BOOKS = (Book("month", 63, 0, 0.45, 63, True), Book("year", 126, 21, 0.30, 400, True),
+         Book("week", 5, 0, 0.30, 20, True), Book("month-any", 63, 0, 0.45, 63, False),
+         Book("day", 1, 0, 1.0, 1, False, drop=0.12))  # last: it only gets the cash the others leave
+CORE_BOOKS = sum(not b.drop for b in BOOKS)  # each of these gets this share of the equity; the day book at most that
+
+
+def momentum_of(bars: list[Bar], now: datetime, lookback: int, skip: int) -> float | None:
+    """The return from `lookback` to `skip` completed sessions ago; None without that much history."""
+    done = bars[:-1] if _priced_today(bars, now) else bars
+    if len(done) <= lookback:
+        return None
+    return done[-1 - skip].close / done[-1 - lookback].close - 1.0
 
 
 def _priced_today(bars: list[Bar] | None, now: datetime) -> bool:
@@ -190,6 +223,7 @@ class Trader:
 
     def _round(self, history: dict[str, list[Bar]], market: list[Bar], now: datetime, usdsek: float | None) -> dict:
         index = self.config.strategy == INDEX
+        focus = self.config.strategy == FOCUS
         if index and market and MARKET not in history:  # SPY has its price of the round from the round it is bought in
             history = {**history, MARKET: market}
         self.restrictions.check([*history, *self.portfolio["positions"], *([MARKET] if index else [])])
@@ -219,6 +253,8 @@ class Trader:
                 d["outcome"], d["detail"] = "not_acted", f"not acted on, the index strategy holds {MARKET}: {d['why']}"
                 if sym == MARKET:  # kept for the web app and left out of the live evaluation: not a stock prediction
                     d["components"]["market"] = True
+            elif focus:
+                d["outcome"], d["detail"] = ("held" if pos else "idle"), d["why"]
             elif pos:
                 reason = (f"stop loss {change:+.1%}" if change <= -spec.stop_loss else
                           f"max hold {held} sessions" if held >= spec.max_hold else
@@ -238,6 +274,8 @@ class Trader:
                 d["outcome"], d["detail"] = "waiting", f"BUY signal {d['streak']}/{cfg.confirm_rounds} rounds, confirming"
             decisions.append(d)
         fills = self._hold_index(history, market, decisions, now, ts, fx) if index else None
+        if focus:
+            fills = self._hold_focus(history, decisions, now, ts, fx)
         equity = self.equity(prices, fx)
         today = now.date().isoformat()
         bought_today = self.store.query("SELECT COUNT(*) AS n FROM trades WHERE side = 'BUY' AND substr(ts, 1, 10) = ?",
@@ -245,7 +283,7 @@ class Trader:
         bought_now = 0
         candidates = sorted((d for d in decisions if d["action"] == "BUY" and d["outcome"] == "idle"),
                             key=lambda d: -d["score"])
-        for d in candidates:  # confirmed signals only; the best score gets the cash first
+        for d in [] if focus else candidates:  # confirmed signals only; the best score gets the cash first
             sold = self.store.query("SELECT ts FROM trades WHERE symbol = ? AND side = 'SELL' ORDER BY id DESC LIMIT 1",
                                     [d["symbol"]])
             since_sale = business_days(date.fromisoformat(sold[0]["ts"][:10]), now.date()) if sold else None
@@ -297,7 +335,7 @@ class Trader:
                    "strategy": cfg.strategy}
         if fills:  # the index strategy's fills count without a decision: a symbol with a short history has none
             summary["outcomes"].update(bought=fills["bought"], sold=fills["sold"])
-            summary["index"] = fills["note"]
+            summary["focus" if focus else "index"] = fills["note"]
         self.store.set_meta("last_round_at", ts)
         self.store.log("trade", f"round {n_round}: equity {equity:,.2f}, {summary['outcomes']['bought']} bought, "
                                 f"{summary['outcomes']['sold']} sold" + (f"; {fills['note']}" if fills else ""), **summary)
@@ -360,6 +398,77 @@ class Trader:
                                f"acted on: {d['why']}")
             else:
                 d["detail"] = f"{note}; {d['detail']}"
+        return {"bought": bought, "sold": sold, "note": note}
+
+    def _hold_focus(self, history: dict[str, list[Bar]], decisions: list[dict], now: datetime, ts: str,
+                    fx: float) -> dict:
+        """The focus strategy's orders for one round. Only symbols with a price of today are traded. Exits are judged
+        on completed closes; then every empty book buys, passing over a company one share of which does not fit a
+        slot, one already held and one sold today."""
+        pf, cfg = self.portfolio, self.config
+        decided = {d["symbol"]: d for d in decisions}
+        order = {"BUY": 1, "HOLD": 0, "SELL": -1}
+        today = now.date().isoformat()
+        books = {b.name: b for b in BOOKS}
+        sold = bought = 0
+        for sym, pos in list(pf["positions"].items()):
+            bars = history.get(sym)
+            if not _priced_today(bars, now):
+                continue
+            book = books.get(pos.get("book"))
+            if book is None:
+                reason = "focus: not one of its books' holdings"
+            else:
+                since = [b.close for b in bars[:-1] if b.time.astimezone(ET).date().isoformat() >= pos["opened_day"]]
+                peak = max([pos["avg_price"], *since])
+                held = business_days(date.fromisoformat(pos["opened_day"]), now.date())
+                reason = (f"focus {book.name}: closed {since[-1] / peak - 1.0:+.0%} from its high"
+                          if since and since[-1] <= peak * (1 - book.trail) else
+                          f"focus {book.name}: held {held} sessions" if held >= book.max_hold else None)
+            if reason:
+                self._sell(sym, bars[-1].close, ts, reason, fx)
+                sold += 1
+                if d := decided.get(sym):
+                    d["outcome"], d["detail"] = "sold", reason
+        prices = {s: b[-1].close for s, b in history.items() if b}
+        sold_today = {r["symbol"] for r in self.store.query(
+            "SELECT symbol FROM trades WHERE side = 'SELL' AND substr(ts, 1, 10) = ?", [today])}
+        filled = {p.get("book") for p in pf["positions"].values()}
+        for book in BOOKS:
+            if book.name in filled:
+                continue
+            scores = {}
+            for sym, bars in history.items():
+                m = momentum_of(bars, now, book.lookback, book.skip)
+                if (sym != MARKET and m is not None and sym in decided and _priced_today(bars, now)
+                        and sym not in pf["positions"] and sym not in sold_today
+                        and (sym in cfg.fixed or not book.fixed_only)):
+                    if book.drop:
+                        trend = momentum_of(bars, now, DAY_TREND, 0)
+                        if m > -book.drop or trend is None or trend <= 0:
+                            continue
+                    scores[sym] = (order[decided[sym]["action"]], -m if book.drop else m)
+            for sym in sorted(scores, key=lambda s: scores[s], reverse=True):
+                price = history[sym][-1].close * (1 + cfg.slippage)
+                budget = min(pf["cash"], self.equity(prices, fx) / CORE_BOOKS)
+                qty = self.broker.quantity(budget, price, fx)
+                if qty < 1:
+                    continue
+                cost = self.broker.buy(qty, price, fx)
+                pf["cash"] -= cost["cash"]
+                pf["positions"][sym] = {"qty": qty, "avg_price": price, "cost": cost["cash"], "buy_fee": cost["fee"],
+                                        "opened": ts, "opened_day": today, "entry_score": decided[sym]["score"],
+                                        "book": book.name}
+                reason = (f"focus day: fell {scores[sym][1]:.0%} in a session" if book.drop else
+                          f"focus {book.name}: momentum {scores[sym][1]:+.0%}")
+                self.store.add_trade({"ts": ts, "symbol": sym, "side": "BUY", "qty": qty, "price": price,
+                                      "fee": cost["fee"], "pnl": 0.0, "reason": reason, "software": __version__,
+                                      "fx": cost["fx"], "courtage": cost["courtage"], "fx_fee": cost["fx_fee"],
+                                      "amount": -cost["cash"]})
+                decided[sym]["outcome"], decided[sym]["detail"] = "bought", reason
+                bought += 1
+                break
+        note = f"focus: {bought} bought, {sold} sold, holding {' '.join(sorted(pf['positions'])) or 'nothing'}"
         return {"bought": bought, "sold": sold, "note": note}
 
     def mark(self, prices: dict[str, float], market_price: float | None, now: datetime,

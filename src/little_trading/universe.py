@@ -1,6 +1,6 @@
 """Which companies the server watches: a fixed list plus companies picked dynamically every day.
 
-Candidates are a built-in pool of large US companies plus Yahoo's most active US stocks of the day. Restricted
+Candidates are a built-in pool of tech companies plus Yahoo's most active US stocks of the day. Restricted
 issuers never become candidates; small, cheap or thinly traded ones are filtered out. The rest are ranked by
 the strategy's own decision score (then by dollar volume, see `ranking`), and the best `dynamic` are
 watched. A current pick keeps its place while it ranks within `keep_rank`, so the list does not churn on noise.
@@ -12,15 +12,12 @@ from dataclasses import dataclass, field
 
 from .restricted import Restrictions
 
-FIXED = ("AAPL", "MSFT", "AMZN", "META", "JPM", "V", "JNJ", "PG", "XOM", "KO",
-         "WMT", "UNH", "BRK-B", "LLY", "HD", "COST", "PEP", "MRK", "CVX", "MA")
+# The user's big tech lists (2026-11-26): always watched, and candidates for the dynamic picks.
+FIXED = ("QCOM", "ANT", "NVDA", "GOOGL", "MSFT", "AMD", "INTC", "ASML", "ARM", "HPE", "ANET", "NET")
 
-# Large, liquid US companies outside the restricted list (restricted.py still checks each one).
-POOL = ("ABBV", "ABT", "ACN", "ADBE", "ADP", "AMD", "AMGN", "AMT", "AVGO", "AXP", "BA", "BAC", "BKNG",
-        "BLK", "BMY", "C", "CAT", "CL", "CMCSA", "COF", "COP", "CRM", "CSCO", "CVS", "DE", "DHR", "DIS", "DUK",
-        "GD", "GE", "GILD", "GS", "HON", "IBM", "INTC", "INTU", "ISRG", "LIN", "LMT", "LOW", "MCD", "MDLZ",
-        "MDT", "MET", "MO", "MS", "NEE", "NFLX", "NKE", "NOW", "ORCL", "PANW", "PFE", "PLD", "PM", "RTX",
-        "SBUX", "SCHW", "SO", "SPGI", "T", "TGT", "TMO", "TMUS", "TXN", "UBER", "UNP", "UPS", "VZ", "WFC")
+POOL = ("SNOW", "MDB", "AAPL", "AVGO", "ORCL", "NFLX", "ADBE", "IBM", "CSCO", "SAP", "TXN", "UBER", "PANW", "MU",
+        "AMAT", "LRCX", "KLAC", "ADI", "MRVL", "SNPS", "CDNS", "NXPI", "MCHP", "ON", "DELL", "HPQ", "PLTR", "CRWD",
+        "FTNT", "ZS", "DDOG")
 
 SCREENER = "https://query1.finance.yahoo.com/v1/finance/screener/predefined/saved?scrIds=most_actives&count={count}"
 US_EXCHANGES = {"NMS", "NYQ", "NGM", "NCM", "ASE", "PCX", "BTS", "NAS"}
@@ -73,9 +70,9 @@ class Selection:
 
 
 def ranking(scored: list[dict]) -> list[dict]:
-    """By score, then by dollar volume: while no model has skill every score is 0, and the most traded large
+    """By score, then by momentum (set under the focus strategy only), then by dollar volume: while no model has skill every score is 0, and the most traded large
     companies are the safest place to wait, rather than the most volatile ones."""
-    return sorted(scored, key=lambda r: (-r["score"], -r.get("liquidity", 0.0)))
+    return sorted(scored, key=lambda r: (-r["score"], -r.get("momentum", 0.0), -r.get("liquidity", 0.0)))
 
 
 def pick(scored: list[dict], previous: list[dict], count: int, keep_rank: int, at: str) -> list[dict]:

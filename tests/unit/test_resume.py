@@ -102,7 +102,7 @@ def test_restart_continues_and_catches_up_before_acting(tmp_path):
     first.start()
     assert first.store.get_meta("running") == first.started
     assert first.ready.wait(30)
-    assert any("range=10y" in u for u in world.urls)  # the first time a symbol is seen: ten years of history
+    assert any("period1=0" in u for u in world.urls)  # the first time a company is seen: all its history
     assert first.trade_round().startswith("round 1")
     assert first.shutdown(timeout=30)
     rounds = first.store.get_meta("rounds")

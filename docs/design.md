@@ -42,6 +42,39 @@ places real orders and holds no brokerage credentials.
 - **Score**: `0.5 * technical + 0.25 * news + 0.25 * (2 * P_jeff - 1)`; BUY at >= 0.15, SELL at <= -0.15.
   Without Jeff the other two weights are renormalised.
 
+## Focus strategy
+
+The standard strategy of `serve` since 2026-11-26 (user's decision; it replaces holding SPY): never buy SPY; trade
+weekly, monthly and yearly books aiming for high profit, with selling judged on daily data and independent of the
+period bought for; at least 3 of 4 holdings from the fixed list.
+
+| Book | Companies | Momentum ranked on | Sold below its high since the buy | Longest hold, sessions |
+|---|---|---|---|---|
+| month | fixed | 63 sessions | 45 % | 63 |
+| year | fixed | 126 sessions, skipping 21 | 30 % | 400 |
+| week | fixed | 5 sessions | 30 % | 20 |
+| month-any | any watched | 63 sessions | 45 % | 63 |
+| day (leftover cash only) | any watched, after a one-session fall of 12 % or more while up over 200 sessions | the fall | none | 1 |
+
+The day book lost money in the test: every one of 40 daily-bar day-trade rules lost after costs on 2005-2018 (a round
+trip of a 4,000 SEK slot costs about 1 %). The one kept lost least: 33 trades, -0.6 % each; on 2019-2026 54 trades,
+-2.2 % each. It is here because the user asked for day trading. It sells in the first round of the next session.
+
+The models' action ranks before momentum. Each book's settings were the best for yearly growth on 2005-2018.
+
+| The four books, 20,000 SEK, with broker costs | Yearly growth | Worst fall | Equal weight of the same companies |
+|---|---|---|---|
+| 2005-2018 (settings chosen here) | 20 % | -50 % | 22 %, -48 % |
+| 2019 to November 2026 | 39 % | -48 % | 32 %, -38 % |
+
+Flattered numbers: the companies were picked today, with hindsight, and Yahoo's most active stocks, which the live
+selection also considers, were not tested. The weekly book alone was weak on 2005-2018 (about 9 %/yr). A simpler
+monthly 4-company momentum rule did better in both spans (28 % and 44 %/yr) and was not used, because the user asked
+for the three periods and daily exits.
+
+The fixed and pool companies and SPY keep all the price history Yahoo has; others keep ten years. The lab's snapshot
+still starts at 2016-10-31.
+
 ## Restricted issuers
 
 The user works in R&D at Volvo Cars, so the employer, the Geely group and its stakes, and some Volvo Cars
@@ -176,9 +209,9 @@ required: without it `serve` refuses, because real trading is not implemented ye
   the decision is stored as `waiting` ("BUY signal 2/3 rounds, confirming"). At most 1 buy per round and 2 per
   day, so cash goes in gradually; a stock sold is not bought back for 2 sessions. The risk exits, stop loss and
   max hold, act at once. Every decision stores why it was taken, waiting included.
-- **Companies** (`universe.py`). 20 fixed companies (`universe.FIXED`, or the ones named on the command line)
+- **Companies** (`universe.py`). 12 fixed companies (`universe.FIXED`, or the ones named on the command line)
   plus 30 picked at start and after every close (`--dynamic`), plus anything still held. Candidates are a
-  built-in pool of about 70 large US companies plus Yahoo's 100 most active US stocks of the day; restricted
+  built-in pool of tech companies (the user's candidate list) plus Yahoo's 100 most active US stocks of the day; restricted
   issuers, non-US listings, stocks under $5 or a $2B market cap and those trading under $20M a day are
   dropped. The rest are ranked by the strategy's own decision score, then by dollar volume (while no model has
   skill every score is 0, and the most traded large companies are picked rather than the most volatile); the best 30 are watched, and a

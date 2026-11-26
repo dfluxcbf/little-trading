@@ -41,6 +41,9 @@ def build(store: Store, horizon: int, days: int = 7, status: dict | None = None)
               "from the server's database; the raw per-event log is in `logs/<date>.jsonl` beside it.", ""]
 
     lines += ["## Strategy", "",
+              "focus: the trader never buys SPY and holds one company for each of a weekly, two monthly and a yearly book, "
+              "three from the fixed list only, and a day book for leftover cash. Exits are judged daily: a trailing stop and the book's longest hold."
+              if strategy_of(store, status) == "focus" else
               "index: the trader holds SPY in whole shares with the cash that covers them and their costs, and sells "
               "anything else. Every model's decision below is recorded and not acted on. Equity and the benchmark are price "
               "return: dividends are not credited."

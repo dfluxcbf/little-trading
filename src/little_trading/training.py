@@ -46,12 +46,13 @@ ET = ZoneInfo("America/New_York")
 MARKET = "SPY"
 MIN_VAL = {"price": 150, "news": 60}
 FULL_SKILL = 0.02
+FEATURE_WINDOW = 300  # sessions a sample looks back: more than any feature needs, and decades of history stay fast
 PRICE_STRIDE = 3  # price samples: every third session (neighbours share 4 of 5 label days), the newest included
 KNN_STRIDE = 3  # neighbouring sessions have near-identical shapes: keep every third
 KNN_MAX_VAL = 600
 KNN_MAX_SHAPES = 8000  # stored shapes, thinned evenly: prediction cost grows with them
 HISTORY_KEEP = 60  # saved training runs in models/history/
-MAX_FIT = 12_000  # logistic fits are pure Python: thin evenly beyond this (neighbouring days overlap anyway)
+MAX_FIT = 48_000  # logistic fits are pure Python: thin evenly beyond this (neighbouring days overlap anyway)
 CAL_FRACTION = 0.2  # latest share of a model's training sessions held out to calibrate it
 MIN_CAL = 50
 
@@ -167,10 +168,11 @@ def price_samples(store: Store, symbols: list[str], spec: HorizonSpec) -> list[d
             fwd = F.forward_return(bars, i, horizon)
             if fwd is None:
                 continue
-            hist = bars[: i + 1]
+            lo = max(0, i + 1 - FEATURE_WINDOW)
+            hist = bars[lo: i + 1]
             closes = [b.close for b in hist]
             out.append({"symbol": sym, "day": bars[i].time.date(), "i": i, "y": 1.0 if fwd > 0 else 0.0, "fwd": fwd,
-                        "x": F.price_features(hist, mkt[: i + 1] if mkt else None),
+                        "x": F.price_features(hist, mkt[lo: i + 1] if mkt else None),
                         "jeff": jeff_features(closes, spec),
                         "shape": F.pattern(hist)})
     return out

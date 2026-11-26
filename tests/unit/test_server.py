@@ -852,9 +852,9 @@ def test_strategy_models_trades_on_the_models_as_before(store):
         Trader(store, SPEC, TraderConfig(strategy="momentum"), Restrictions())
 
 
-@pytest.mark.requirement("REQ-000000035")
-@pytest.mark.parametrize("argv, expected", [([], "index"), (["--strategy", "models"], "models"), (["--strategy", "index"], "index")])
-def test_serve_defaults_to_the_index_strategy_and_passes_it_on(tmp_path, monkeypatch, argv, expected):
+@pytest.mark.requirement("REQ-000000045")
+@pytest.mark.parametrize("argv, expected", [([], "focus"), (["--strategy", "models"], "models"), (["--strategy", "index"], "index")])
+def test_serve_defaults_to_the_focus_strategy_and_passes_it_on(tmp_path, monkeypatch, argv, expected):
     from little_trading import cli, server as server_module
 
     class Stop(Exception):
@@ -869,7 +869,7 @@ def test_serve_defaults_to_the_index_strategy_and_passes_it_on(tmp_path, monkeyp
     with pytest.raises(Stop):
         cli.main(["serve", "--dry-run", "--data-dir", str(tmp_path / "d"), *argv])
     assert seen["strategy"] == expected
-    assert cli.build_parser().parse_args(["serve", "--dry-run"]).strategy == "index"
+    assert cli.build_parser().parse_args(["serve", "--dry-run"]).strategy == "focus"
 
 
 @pytest.mark.requirement("REQ-000000035")
@@ -907,10 +907,10 @@ def test_the_strategy_is_shown_in_status_boot_record_web_app_and_report(tmp_path
     base = f"http://127.0.0.1:{httpd.server_address[1]}"
     try:
         page = urllib.request.urlopen(base + "/").read().decode()
-        assert 's.strategy === "index" ? "strategy: hold SPY" : "strategy: models"' in page  # the header
+        assert 's.strategy === "index" ? "strategy: hold SPY" : s.strategy === "focus" ? "strategy: focus"' in page  # the header
         assert 's.strategy === "index" ? `<div class="card"><h2>Strategy: hold SPY</h2>' in page  # the Overview
         assert "these decisions are recorded and not acted on" in page
-        assert 's.strategy === "index" ? NOT_ACTED + "With <code>--strategy models</code>: "' in page  # Decisions
+        assert 's.strategy === "index" ? NOT_ACTED + "With <code>--strategy models</code>: " : s.strategy === "focus"' in page  # Decisions
         assert 's.strategy === "index" ? NOT_ACTED : ""' in page  # Models
         assert "dividends are not credited" in page  # equity and the benchmark are price return
         assert 'kpi("SPY benchmark"' in page and "SPY held" not in page  # the tile is not what the account holds

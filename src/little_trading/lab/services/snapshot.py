@@ -19,6 +19,8 @@ from pathlib import Path
 from little_trading import restricted
 
 TABLES = ("prices", "news")
+# The live server keeps decades of some companies' prices; the lab's experiments were registered on history from here.
+SINCE = "2016-10-31"
 
 
 def _ro(path: Path) -> None:
@@ -52,7 +54,9 @@ def run(ctx) -> None:
         for table in TABLES:
             cols = [r[1] for r in src.execute(f"PRAGMA table_info({table})")]
             marks = ",".join("?" * len(cols))
-            rows = (r for r in src.execute(f"SELECT {','.join(cols)} FROM {table}") if r[cols.index("symbol")] not in banned
+            where = " WHERE day >= ?" if table == "prices" else ""
+            since = (ctx.config.get("since", SINCE),) if where else ()
+            rows = (r for r in src.execute(f"SELECT {','.join(cols)} FROM {table}{where}", since) if r[cols.index("symbol")] not in banned
                     and not restrictions.reason(r[cols.index("symbol")] or ""))
             dst.executemany(f"INSERT INTO {table} ({','.join(cols)}) VALUES ({marks})", rows)
         dst.commit()

@@ -37,7 +37,7 @@ from typing import Callable
 from . import __version__, evaluation, report, restricted
 from .data import Fetcher, chart_name, http_fetch, parse_yahoo_chart
 from .broker import SEK_PER_USD
-from .engine import INDEX, Trader, TraderConfig, business_days
+from .engine import FOCUS, INDEX, Trader, momentum_of, TraderConfig, business_days
 from .horizons import spec_for
 from .models import Bar
 from .newsfeed import NewsCollector
@@ -47,6 +47,8 @@ from . import features as F
 from . import universe as U
 
 CHART = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1d&range={range}"
+# `range=max` can come back in months, so all the history is asked for as a period
+CHART_ALL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1d&period1=0&period2={end}"
 
 
 @dataclass
@@ -63,6 +65,7 @@ class ServerConfig:
     news_interval: int = 900
     trade_interval: int = 900
     history_range: str = "10y"  # fetched once per symbol (`deep_history:<symbol>`), then only the gap since the last bar
+    deep_range: str = "max"  # the same for the fixed and pool companies and the market: all Yahoo has
     news_backfill_days: int = 120  # headline history fetched at the catch-up, before the server acts
     news_history_days: int = 730  # fixed companies' headline history, deepened in the background once ready
     other_news_days: int = 120  # headline history of every other company the models train on, also in the background
@@ -149,6 +152,7 @@ class Server:
         if mode not in (None, "dry-run"):
             raise ValueError(f"{store.directory} holds a {mode} portfolio, not a dry run")
         store.set_meta("mode", "dry-run")
+        config.trader.fixed = tuple(config.symbols)
         self.trader = Trader(store, self.spec, config.trader, self.restrictions)
         self.trader.models = ModelSet.load(store.directory)
         saved = store.get_meta("selection")
@@ -178,7 +182,9 @@ class Server:
     # --- data ----------------------------------------------------------------------------------------------
     def chart(self, symbol: str, range_: str) -> tuple[list[Bar], bytes]:
         self.restrictions.check([symbol])
-        payload = self._fetch(CHART.format(symbol=symbol, range=range_))
+        url = (CHART_ALL.format(symbol=symbol, end=int(self.clock().timestamp())) if range_ == "max"
+               else CHART.format(symbol=symbol, range=range_))
+        payload = self._fetch(url)
         name = chart_name(payload)
         self.restrictions.check([symbol], {symbol: name} if name else None)
         if name:
@@ -215,7 +221,11 @@ class Server:
                 break
             last = self.store.last_day(sym)
             deep = self.store.get_meta(f"deep_history:{sym}")
-            range_ = (self.config.history_range if not deep or last is None else range_for((today - last).days))
+            deep_range = getattr(self.config, "deep_range", None)
+            core = sym == MARKET or sym in getattr(self.config, "symbols", ()) or sym in getattr(self.config, "pool", ())
+            full = deep_range if core and deep_range else self.config.history_range
+            first = not deep or last is None or (core and deep != full)
+            range_ = full if first else range_for((today - last).days)
             try:
                 bars, _ = self.chart(sym, range_)
             except restricted.RestrictedSymbolError:
@@ -225,8 +235,8 @@ class Server:
                     self.store.log_error("prices", f"{sym}: price fetch failed", exc)
                 continue
             self.store.save_bars(sym, [b for b in bars if keep_today or b.time.astimezone(ET).date() < today])
-            if not deep:
-                self.store.set_meta(f"deep_history:{sym}", self.config.history_range)
+            if first:
+                self.store.set_meta(f"deep_history:{sym}", full)
             out[sym] = bars
             time.sleep(self.config.request_pause / 3)
         return out
@@ -305,7 +315,9 @@ class Server:
             price = prices[sym][-1].close if prices.get(sym) else None
             change = price / p["avg_price"] - 1.0 if price else None
             held = business_days(date.fromisoformat(p["opened_day"]), self.clock().date()) if "opened_day" in p else None
-            if self.config.trader.strategy == INDEX:
+            if self.config.trader.strategy == FOCUS:
+                note = ""
+            elif self.config.trader.strategy == INDEX:
                 note = "" if sym == MARKET else f"not {MARKET}"  # the index is held whatever it did
             else:
                 note = ("past the stop loss" if change is not None and change <= -self.spec.stop_loss else
@@ -374,7 +386,7 @@ class Server:
         for sym in [*self.config.symbols, *others]:
             if self.stop.is_set():
                 break
-            fixed = sym in self.config.symbols
+            fixed = sym in self.config.symbols or sym in self.config.pool  # both lists get the long history
             if self.restrictions.reason(sym, names.get(sym)):
                 continue
             target = today - timedelta(days=self.config.news_history_days if fixed else self.config.other_news_days)
@@ -455,7 +467,10 @@ class Server:
                 continue
             with self.models_lock:
                 d = self.trader.decide(sym, bars, [b for b in market if b.time.date() <= bars[-1].time.date()], now)
-            scored.append({"symbol": sym, "score": d["score"], "liquidity": dv,
+            extra = {}
+            if self.config.trader.strategy == FOCUS:
+                extra["momentum"] = momentum_of(bars, now, 63, 0) or 0.0
+            scored.append({**extra, "symbol": sym, "score": d["score"], "liquidity": dv,
                            "reason": f"{d['why']}; trades {dv / 1e6:,.0f}M a day"})
         at = now_iso()
         previous = self.selection.dynamic if self.selection else []

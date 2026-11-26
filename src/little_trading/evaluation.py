@@ -101,7 +101,7 @@ def round_trips(store: Store) -> list[dict]:
                 t = {**b, "qty": qty, "price": (b["qty"] * b["price"] + t["qty"] * t["price"]) / qty}
             open_buys[t["symbol"]] = t
         elif (b := open_buys.pop(t["symbol"], None)) is not None:
-            kind = next((k for k in ("stop loss", "max hold", "SELL score", "index strategy") if t["reason"].startswith(k)), "other")
+            kind = next((k for k in ("stop loss", "max hold", "SELL score", "index strategy", "focus") if t["reason"].startswith(k)), "other")
             out.append({"symbol": t["symbol"], "entry": b["ts"], "exit": t["ts"], "entry_price": b["price"],
                         "exit_price": t["price"], "qty": t["qty"], "pnl": round(t["pnl"], 2),
                         "return": round(t["price"] / b["price"] - 1.0, 5), "exit_kind": kind,

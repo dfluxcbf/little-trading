@@ -84,7 +84,7 @@ def build_parser() -> argparse.ArgumentParser:
     sv = sub.add_parser("serve", help="keep dry-running on real prices and news, with a web app (needs --dry-run)")
     sv.add_argument("--dry-run", action="store_true",
                     help="trade fake money on real prices and news (required: real trading is not implemented yet)")
-    sv.add_argument("symbols", nargs="*", metavar="FIXED", help="the fixed companies (default: 20 large US companies)")
+    sv.add_argument("symbols", nargs="*", metavar="FIXED", help="the fixed companies (default: the big tech list in universe.py)")
     sv.add_argument("--dynamic", type=_number(int, 0), default=30, metavar="N",
                     help="companies picked every day on top of the fixed ones (default 30; 0 turns it off)")
     sv.add_argument("--no-screener", action="store_true",
@@ -97,8 +97,8 @@ def build_parser() -> argparse.ArgumentParser:
     sv.add_argument("--broker", choices=list(broker.BROKERS), default=broker.DEFAULT,
                     help=f"courtage and currency-conversion costs of a SEK account (default {broker.DEFAULT}); a "
                          "portfolio keeps the broker it was opened with, --start-fresh opens one at another")
-    sv.add_argument("--strategy", choices=["index", "models"], default="index",
-                    help="index (default): hold SPY in whole shares and only record the models' decisions; models: "
+    sv.add_argument("--strategy", choices=["focus", "index", "models"], default="focus",
+                    help="focus (default): weekly, monthly and yearly momentum books, 3 of 4 fixed, with daily exits; index: hold SPY in whole shares and only record the models' decisions; models: "
                          "trade on the skill-weighted models")
     sv.add_argument("--start-fresh", action="store_true",
                     help="archive the previous dry run and start a new one: new portfolio, no past decisions, trades, "
