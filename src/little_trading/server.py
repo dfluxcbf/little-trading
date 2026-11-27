@@ -645,6 +645,7 @@ class Server:
                 "symbols": self.watched(), "fixed": self.config.symbols,
                 "dynamic": [d["symbol"] for d in self.selection.dynamic] if self.selection else [],
                 "horizon": self.config.horizon, "mode": "dry-run", "strategy": self.config.trader.strategy,
+                "ranker": self.store.get_meta("ranker") or "momentum",
                 "phase": self.phase,
                 "market": self.store.get_meta("market"), "ready": self.ready.is_set(),
                 "previous_run": self.previous, "downtimes": (self.store.get_meta("downtimes") or [])[-10:],

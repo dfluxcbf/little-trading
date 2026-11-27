@@ -75,6 +75,28 @@ for the three periods and daily exits.
 The fixed and pool companies and SPY keep all the price history Yahoo has; others keep ten years. The lab's snapshot
 still starts at 2016-10-31.
 
+### Rankers
+
+The books' order of buying is selectable (`little-trading ranker NAME`, REQ-000000046), from the next round, without a
+redeploy: `momentum` (the standard, described above), `trees`, `chronos`, `kronos`, `finbert`, `rl`, or `ensemble`
+(mean percentile over the fresh ones, for companies at least two scored). The AI scores are the lab's forward scores of
+the last session, read only (`rankers.py`); none older than 3 weekdays is used, and without one the books rank by
+momentum and log a warning. A company the ranker did not score ranks after those it did. Exits and the day book do not
+depend on the ranker. All AI scorers rank the next 5 sessions, shorter than most books hold.
+
+| Ranker | What it is | Pretrained |
+|---|---|---|
+| `trees` | gradient-boosted trees on 18 price features (lab `shadow-champion`) | no |
+| `chronos` | Chronos-2 forecast of the close (Apache-2.0) | yes |
+| `kronos` | Kronos-small forecast of the candles (MIT) | yes |
+| `finbert` | FinBERT sentiment of 3 days of headlines | yes |
+| `rl` | softmax policy trained by policy gradient on the market-relative 5-session return | no |
+
+None has a verdict: the pretrained ones cannot be backtested (their training data covers the test years) and the lab
+needs 60 matured sessions. Left out: TimesFM 3.0 (weights licensed for non-production use only; it stays a lab
+shadow); published reinforcement-learning checkpoints (pickled files, which can run code when loaded, with
+unverifiable claims); LLM trading agents (they need a paid API or a large local model).
+
 ## Restricted issuers
 
 The user works in R&D at Volvo Cars, so the employer, the Geely group and its stakes, and some Volvo Cars

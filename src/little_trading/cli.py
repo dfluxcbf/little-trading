@@ -8,7 +8,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-from . import broker, live, restricted, run
+from . import broker, live, rankers, restricted, run
 from .data import SyntheticMarketData, YahooMarketData
 from .horizons import Horizon, spec_for
 from .jeff import Jeff
@@ -112,6 +112,9 @@ def build_parser() -> argparse.ArgumentParser:
     sv.add_argument("--quiet", action="store_true", help="do not print events to the terminal (they are still logged)")
     sub.add_parser("lab", help="manage the lab, a separate service that tests alternatives and improvements "
                                "(little-trading lab --help)")
+    rk = sub.add_parser("ranker", help="show or choose what ranks the companies the focus strategy buys")
+    rk.add_argument("name", nargs="?", choices=list(rankers.NAMES), help="applies from the server's next round")
+    rk.add_argument("--data-dir")
     rp = sub.add_parser("report", help="Markdown report of the dry-run server, for Claude")
     rp.add_argument("--data-dir")
     rp.add_argument("--days", type=_number(int, 1), default=7)
@@ -141,6 +144,8 @@ def _run(args) -> int:
         from .store import Store
         print(report.build(Store(args.data_dir), spec_for(args.horizon).max_hold, args.days))
         return 0
+    if args.command == "ranker":
+        return _ranker(args)
     if args.command == "run" and not args.symbols:
         args.symbols = list(run.DEFAULT_WATCHLIST)
     if args.command == "serve" and not args.symbols:
@@ -183,6 +188,31 @@ def _run(args) -> int:
             live.save_state(args.state, pf)
             if i + 1 < args.iterations:
                 time.sleep(args.interval)
+    return 0
+
+
+def _ranker(args) -> int:
+    from .store import Store
+    store = Store(args.data_dir)
+    if args.name:
+        store.set_meta("ranker", args.name)
+        store.log("server", f"ranker set to {args.name}", ranker=args.name)
+    current = store.get_meta("ranker") or rankers.MOMENTUM
+    today = datetime.now(timezone.utc).date()
+    watched = set((store.get_meta("selection") or {}).get("fixed", []))
+    watched |= {d["symbol"] for d in (store.get_meta("selection") or {}).get("dynamic", [])}
+    for name in rankers.NAMES:
+        mark = "*" if name == current else " "
+        if name == rankers.MOMENTUM:
+            print(f"{mark} {name:9} recent price change (the standard)")
+            continue
+        found = rankers.scores(store.directory, name, today)
+        what = rankers.SOURCES[name][2] if name in rankers.SOURCES else "mean rank of the fresh AI scorers"
+        if not found:
+            print(f"{mark} {name:9} {what}: no fresh scores")
+            continue
+        top = sorted((s for s in found[1] if not watched or s in watched), key=lambda s: -found[1][s])[:5]
+        print(f"{mark} {name:9} {what}: scored {found[0]}, top watched {' '.join(top)}")
     return 0
 
 

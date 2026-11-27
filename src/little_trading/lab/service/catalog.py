@@ -72,7 +72,8 @@ def definitions(data_dir: Path) -> dict[str, dict]:
             "hypothesis": "none (T3 evidence for every scorer: paired against the champion and equal weight)",
             "kind": "scorer",
             "entry": "little_trading.lab.services.shadow_eval",
-            "config": {"sources": ["shadow-champion", "h-f1-kronos", "h-f1-timesfm", "h-f1-chronos"], "champion": "trees",
+            "config": {"sources": ["shadow-champion", "h-f1-kronos", "h-f1-timesfm", "h-f1-chronos",
+                                   "finbert-shadow", "rl-shadow"], "champion": "trees",
                        "horizon": 5, "top_k": 10, "round_trip": 0.007},
             "env": "nn",
             "schedule": {"kind": "daily_after_close", "minutes": 120},
@@ -553,6 +554,26 @@ def lab_phases(trees: dict) -> dict[str, dict]:
         "schedule": {"kind": "none"},
         # one companyfacts per name; the trees and 400 noise runs take most of the time
         "resources": {"threads": 4, "memory_mb": 4096, "timeout_s": 21600},
+    }
+    out["finbert-shadow"] = {
+        "title": "FinBERT news sentiment, pretrained and frozen, forward scores (a ranker the user may choose)",
+        "hypothesis": "companies with better recent news tone do better over the next 5 sessions (forward only, T3)",
+        "kind": "scorer",
+        "entry": "little_trading.lab.services.finbert_shadow",
+        "config": {"revision": "0bc2ac10dda6929bcb1f77ccc43c7ec5c424f031"},
+        "env": "nn",
+        "schedule": {"kind": "daily_after_close", "minutes": 90},
+        "resources": {**DEFAULT_RESOURCES, "memory_mb": 3072, "timeout_s": 3600},
+    }
+    out["rl-shadow"] = {
+        "title": "Reinforcement-learned stock-picking policy, forward scores (a ranker the user may choose)",
+        "hypothesis": "a policy trained on reward ranks the next 5 sessions better than chance (forward only, T3)",
+        "kind": "scorer",
+        "entry": "little_trading.lab.services.rl_shadow",
+        "config": {"horizon": 5, "steps": 300},
+        "env": "nn",
+        "schedule": {"kind": "daily_after_close", "minutes": 100},
+        "resources": {**DEFAULT_RESOURCES, "memory_mb": 3072},
     }
     out["s3-news-shadow"] = {
         "title": "S3-NEWS scored forward without trading on it: its paper book against whole-share SPY and noise",

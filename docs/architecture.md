@@ -26,6 +26,7 @@ All under `src/little_trading/`, standard library only.
 | `newsfeed.py` | Yahoo and Google News RSS, live and date-range backfill, cross-provider dedupe |
 | `engine.py` | The dry-run trader: decision from technical score and skill-weighted votes; holds SPY (`--strategy index`, the default) or trades ranked buys and exits (`--strategy models`) |
 | `evaluation.py` | Matured live decisions, round trips, live lessons |
+| `rankers.py` | The selectable ranker of the focus books: reads the lab's stored scores, checks their age, builds the ensemble |
 | `universe.py` | Fixed companies, candidate pool, Yahoo screener, ranking with hysteresis |
 | `server.py` | `serve --dry-run`: catch-up, news, trade, daily and heartbeat loops in threads; the dynamic selection; after the close, the finished session's bars for every stored company |
 | `web.py`, `webpage.py` | Read-only JSON API and the single-page web app |
@@ -55,7 +56,9 @@ All under `src/little_trading/`, standard library only.
 ## The lab (a separate service)
 
 The lab (`src/little_trading/lab/`) tests alternatives and improvements on one harness, beside the live system and never
-inside it (REQ-000000023, `docs/plans/improvements-lab.md`). `little-trading lab ...` (`labctl.py`) creates, starts, stops,
+inside it (REQ-000000023, `docs/plans/improvements-lab.md`). The one link back is read only and the user's choice:
+`rankers.py` lets the focus strategy rank by a scorer's stored `shadow_scores` (REQ-000000046; `finbert-shadow` and
+`rl-shadow` exist for this). `little-trading lab ...` (`labctl.py`) creates, starts, stops,
 restarts, deletes and schedules the **lab process**, which is detached from the live server (pid file, heartbeat and an
 `exited` marker in `<data dir>/lab/service/`), so a live deploy does not stop running lab jobs and a lab failure does not
 touch the live server. The lab manages **services**, one per alternative or improvement, with the same operations

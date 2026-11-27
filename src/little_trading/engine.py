@@ -26,7 +26,8 @@ a score.
 
 `focus`, what `serve` runs by default, never buys SPY and holds one company per book of `BOOKS`: a weekly, two
 monthly and a yearly one, plus a day book for leftover cash, three of them from the fixed list only. A book buys the company ranked first by the models'
-action (BUY above HOLD above SELL) and then by its own momentum. Selling does not depend on the book's period: on every
+action (BUY above HOLD above SELL) and then by its own momentum. Another ranker chosen by the user (`rankers.py`,
+the stored scores of an AI scorer) replaces that order for new buys, except the day book's. Selling does not depend on the book's period: on every
 day's completed close a holding is sold once it is `trail` below its highest close since it was bought, or when it
 reaches the book's longest hold (20 to 400 sessions). `Trader._hold_focus` is what trades.
 """
@@ -39,6 +40,7 @@ from datetime import date, datetime, timedelta, timezone
 from . import __version__
 from . import broker as B
 from . import features as F
+from . import rankers as R
 from .horizons import HorizonSpec
 from .jeff import FEATURES as JEFF_FEATURES, features as jeff_features
 from .models import Bar
@@ -434,6 +436,14 @@ class Trader:
         sold_today = {r["symbol"] for r in self.store.query(
             "SELECT symbol FROM trades WHERE side = 'SELL' AND substr(ts, 1, 10) = ?", [today])}
         filled = {p.get("book") for p in pf["positions"].values()}
+        ranker, ai = self.store.get_meta("ranker") or R.MOMENTUM, None
+        if ranker != R.MOMENTUM and any(b.name not in filled and not b.drop for b in BOOKS):
+            found = R.scores(self.store.directory, ranker, now.date()) if ranker in R.NAMES else None
+            if found:
+                ai = found[1]
+            else:
+                self.store.log("trade", f"no fresh scores from the {ranker} ranker: ranking by momentum", "warning",
+                               ranker=ranker)
         for book in BOOKS:
             if book.name in filled:
                 continue
@@ -447,7 +457,9 @@ class Trader:
                         trend = momentum_of(bars, now, DAY_TREND, 0)
                         if m > -book.drop or trend is None or trend <= 0:
                             continue
-                    scores[sym] = (order[decided[sym]["action"]], -m if book.drop else m)
+                    by_ai = ai is not None and not book.drop
+                    scores[sym] = ((sym in ai, ai.get(sym, 0.0), m) if by_ai else
+                                   (order[decided[sym]["action"]], -m if book.drop else m))
             for sym in sorted(scores, key=lambda s: scores[s], reverse=True):
                 price = history[sym][-1].close * (1 + cfg.slippage)
                 budget = min(pf["cash"], self.equity(prices, fx) / CORE_BOOKS)
@@ -460,7 +472,9 @@ class Trader:
                                         "opened": ts, "opened_day": today, "entry_score": decided[sym]["score"],
                                         "book": book.name}
                 reason = (f"focus day: fell {scores[sym][1]:.0%} in a session" if book.drop else
-                          f"focus {book.name}: momentum {scores[sym][1]:+.0%}")
+                          f"focus {book.name}: {ranker} score {scores[sym][1]:+.3f}, momentum {scores[sym][2]:+.0%}"
+                          if ai is not None and sym in ai else
+                          f"focus {book.name}: momentum {scores[sym][-1]:+.0%}")
                 self.store.add_trade({"ts": ts, "symbol": sym, "side": "BUY", "qty": qty, "price": price,
                                       "fee": cost["fee"], "pnl": 0.0, "reason": reason, "software": __version__,
                                       "fx": cost["fx"], "courtage": cost["courtage"], "fx_fee": cost["fx_fee"],
