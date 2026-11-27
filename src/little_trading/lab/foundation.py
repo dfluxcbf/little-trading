@@ -120,12 +120,14 @@ class KronosForecaster(Forecaster):
 
     def __init__(self, repo: str, model_id: str = "NeoQuasar/Kronos-small", tokenizer_id: str = "NeoQuasar/Kronos-Tokenizer-base",
                  horizon: int = 5, max_context: int = 512, temperature: float = 1.0, top_p: float = 0.9, sample_count: int = 1,
-                 seed: int = 0, threads: int = 1, revision: str | None = None, commit: str | None = None, device: str = "cpu"):
+                 seed: int = 0, threads: int = 1, revision: str | None = None, commit: str | None = None, device: str = "cpu",
+                 batch_size: int = 32):
         if not repo:
             raise ValueError("Kronos is installed from its repository: set `kronos_repo` to the folder of a clone")
         self.repo, self.model_id, self.tokenizer_id, self.horizon = str(repo), model_id, tokenizer_id, int(horizon)
         self.max_context, self.temperature, self.top_p, self.sample_count = int(max_context), temperature, top_p, int(sample_count)
         self.seed, self.threads, self.revision, self.commit, self.device = int(seed), threads, revision, commit, device
+        self.batch_size = int(batch_size)  # all companies at once took more than 4 GB
         self._predictor = None
 
     def head(self) -> str:
@@ -173,9 +175,9 @@ class KronosForecaster(Forecaster):
         xs = pd.Series(pd.to_datetime(history["dates"][-L:]))
         ys = pd.Series(pd.to_datetime(future_days(history["dates"][-1], self.horizon)))
         frames = [pd.DataFrame({k: history[k][-L:, j] for k in CHANNELS}) for j in range(history["close"].shape[1])]
-        out = pred.predict_batch(df_list=frames, x_timestamp_list=[xs] * len(frames), y_timestamp_list=[ys] * len(frames),
-                                 pred_len=self.horizon, T=self.temperature, top_p=self.top_p, sample_count=self.sample_count,
-                                 verbose=False)
+        out = in_chunks(frames, self.batch_size, lambda part: pred.predict_batch(
+            df_list=part, x_timestamp_list=[xs] * len(part), y_timestamp_list=[ys] * len(part), pred_len=self.horizon,
+            T=self.temperature, top_p=self.top_p, sample_count=self.sample_count, verbose=False))
         last = np.array([f["close"].iloc[-1] for f in frames])
         return _to_return(np.array([float(o["close"].iloc[-1]) for o in out]), last)
 
@@ -245,6 +247,11 @@ class ChronosForecaster(Forecaster):
         return _to_return(np.array([float(last.get(str(j), np.nan)) for j in range(close.shape[1])]), close[-1])
 
 
+def in_chunks(items: list, size: int, fn) -> list:
+    """`fn` over `size` items at a time, the results in order."""
+    return [out for i in range(0, len(items), size) for out in fn(items[i:i + size])]
+
+
 def make(model: str, cfg: dict, threads: int = 1) -> Forecaster:
     """The adapter the config names; nothing heavy is imported until its first predict."""
     h = int(cfg.get("horizon", 5))
@@ -254,7 +261,7 @@ def make(model: str, cfg: dict, threads: int = 1) -> Forecaster:
                                 max_context=int(cfg.get("context_len", 400)), sample_count=int(cfg.get("sample_count", 1)),
                                 temperature=float(cfg.get("temperature", 1.0)), top_p=float(cfg.get("top_p", 0.9)),
                                 seed=int(cfg.get("seed", 0)), threads=threads, revision=cfg.get("revision"),
-                                commit=cfg.get("kronos_commit"))
+                                commit=cfg.get("kronos_commit"), batch_size=int(cfg.get("batch_size", 32)))
     if model == "timesfm":
         return TimesFMForecaster(cfg.get("model_id", "google/timesfm-3.0-pytorch"), horizon=h,
                                  batch_size=int(cfg.get("batch_size", 32)), threads=threads)

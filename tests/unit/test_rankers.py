@@ -56,6 +56,14 @@ def test_the_copies_keep_the_originals_and_have_4_gb(tmp_path):
     assert "h-f1-kronos-4g" in defs["shadow-eval-ai"]["config"]["sources"]
 
 
+def test_forecasts_in_groups_keep_every_company_in_order():
+    pytest.importorskip("numpy")
+    from little_trading.lab import foundation
+    sizes = []
+    got = foundation.in_chunks(list(range(7)), 3, lambda part: sizes.append(len(part)) or [x * 10 for x in part])
+    assert got == [x * 10 for x in range(7)] and sizes == [3, 3, 1]
+
+
 def test_the_ensemble_averages_ranks_of_companies_two_sources_scored(tmp_path):
     put(tmp_path, "chronos", {"A": 5.0, "B": 1.0, "C": 3.0})
     put(tmp_path, "rl", {"A": 0.2, "B": 0.1})
