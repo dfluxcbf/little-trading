@@ -12,13 +12,14 @@ from datetime import date, timedelta
 
 MOMENTUM, ENSEMBLE = "momentum", "ensemble"
 MAX_AGE = 3  # weekdays: a weekend, a holiday or one missed lab run
-# ranker -> (lab service, model name in its shadow_scores, what it is)
+# ranker -> (lab services, model name in their shadow_scores, what it is). Where two services run the same model side by
+# side (the older one is kept), the newer session wins and the first listed wins a tie.
 SOURCES = {
-    "trees": ("shadow-champion", "trees", "gradient-boosted trees on 18 price features, trained here"),
-    "chronos": ("h-f1-chronos", "chronos", "Amazon Chronos-2, pretrained price forecaster"),
-    "kronos": ("h-f1-kronos", "kronos", "Kronos-small, pretrained on candlesticks from 45+ exchanges"),
-    "finbert": ("finbert-shadow", "finbert", "FinBERT, pretrained financial news sentiment"),
-    "rl": ("rl-shadow", "rl", "reinforcement learning (policy gradient), trained here"),
+    "trees": (("shadow-champion",), "trees", "gradient-boosted trees on 18 price features, trained here"),
+    "chronos": (("h-f1-chronos-4g", "h-f1-chronos"), "chronos", "Amazon Chronos-2, pretrained price forecaster"),
+    "kronos": (("h-f1-kronos-4g", "h-f1-kronos"), "kronos", "Kronos-small, pretrained on candlesticks from 45+ exchanges"),
+    "finbert": (("finbert-shadow",), "finbert", "FinBERT, pretrained financial news sentiment"),
+    "rl": (("rl-shadow",), "rl", "reinforcement learning (policy gradient), trained here"),
 }
 NAMES = (MOMENTUM, *SOURCES, ENSEMBLE)
 
@@ -31,20 +32,26 @@ def _age(asof: date, today: date) -> int:
     return n
 
 
-def _source(directory: str, name: str, today: date) -> tuple[str, dict[str, float]] | None:
-    service, model, _ = SOURCES[name]
-    path = os.path.join(directory, "lab", "service", "services", service, "service.db")
+def _latest(path: str, model: str) -> list[tuple]:
+    """(session, symbol, score) rows of the newest session one service stored; empty when it has none."""
     if not os.path.exists(path):
-        return None
+        return []
     try:
         con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=10)
         try:
-            rows = con.execute("SELECT asof, symbol, score FROM shadow_scores WHERE model = ? AND asof = "
+            return con.execute("SELECT asof, symbol, score FROM shadow_scores WHERE model = ? AND asof = "
                                "(SELECT MAX(asof) FROM shadow_scores WHERE model = ?)", (model, model)).fetchall()
         finally:
             con.close()
     except sqlite3.Error:
-        return None
+        return []
+
+
+def _source(directory: str, name: str, today: date) -> tuple[str, dict[str, float]] | None:
+    services, model, _ = SOURCES[name]
+    found = [rows for s in services
+             if (rows := _latest(os.path.join(directory, "lab", "service", "services", s, "service.db"), model))]
+    rows = max(found, key=lambda rows: rows[0][0], default=None)
     if not rows or _age(date.fromisoformat(rows[0][0]), today) > MAX_AGE:
         return None
     return rows[0][0], {s: float(v) for _, s, v in rows if v is not None}

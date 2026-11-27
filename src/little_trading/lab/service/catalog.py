@@ -46,7 +46,7 @@ DEFAULT_SERVICES = ("snapshot", "shadow-champion")  # what `lab create` register
 def definitions(data_dir: Path) -> dict[str, dict]:
     live_db = str(Path(data_dir) / "little-trading.db")
     trees = trees_params(data_dir)
-    return {**lab_phases(trees), **{
+    defs = {**lab_phases(trees), **{
         "snapshot": {
             "title": "Read-only snapshot of prices and news for the lab",
             "hypothesis": "none (feeds every other service)",
@@ -72,8 +72,7 @@ def definitions(data_dir: Path) -> dict[str, dict]:
             "hypothesis": "none (T3 evidence for every scorer: paired against the champion and equal weight)",
             "kind": "scorer",
             "entry": "little_trading.lab.services.shadow_eval",
-            "config": {"sources": ["shadow-champion", "h-f1-kronos", "h-f1-timesfm", "h-f1-chronos",
-                                   "finbert-shadow", "rl-shadow"], "champion": "trees",
+            "config": {"sources": ["shadow-champion", "h-f1-kronos", "h-f1-timesfm", "h-f1-chronos"], "champion": "trees",
                        "horizon": 5, "top_k": 10, "round_trip": 0.007},
             "env": "nn",
             "schedule": {"kind": "daily_after_close", "minutes": 120},
@@ -101,6 +100,20 @@ def definitions(data_dir: Path) -> dict[str, dict]:
             "resources": {**DEFAULT_RESOURCES, "threads": 2, "memory_mb": 3072, "timeout_s": 7200},
         },
     }}
+    # Copies beside the originals, which are kept: more memory (Kronos did not fit 2048 MB), run after the others.
+    for model, minutes in (("kronos", 210), ("chronos", 260)):
+        base = defs[f"h-f1-{model}"]
+        defs[f"h-f1-{model}-4g"] = {**base, "title": f"{base['title']}, 4 GB",
+                                   "schedule": {"kind": "daily_after_close", "minutes": minutes},
+                                   "resources": {**base["resources"], "memory_mb": 4096}}
+    defs["shadow-eval-ai"] = {
+        **defs["shadow-eval"], "title": "S1 beside shadow-eval, with the AI rankers among the sources",
+        "config": {**defs["shadow-eval"]["config"],
+                   "sources": ["shadow-champion", "h-f1-kronos-4g", "h-f1-timesfm", "h-f1-chronos", "finbert-shadow",
+                               "rl-shadow"]},
+        "schedule": {"kind": "daily_after_close", "minutes": 300},
+    }
+    return defs
 
 
 def lab_phases(trees: dict) -> dict[str, dict]:

@@ -93,7 +93,10 @@ depend on the ranker. All AI scorers rank the next 5 sessions, shorter than most
 | `rl` | softmax policy trained by policy gradient on the market-relative 5-session return | no |
 
 None has a verdict: the pretrained ones cannot be backtested (their training data covers the test years) and the lab
-needs 60 matured sessions. Left out: TimesFM 3.0 (weights licensed for non-production use only; it stays a lab
+needs 60 matured sessions. `h-f1-kronos-4g` and `h-f1-chronos-4g` are 4 GB copies beside the original services, which are kept (user's
+decision, 2026-11-27); a ranker takes the newer session of the two. `shadow-eval-ai` evaluates beside `shadow-eval`.
+
+Left out: TimesFM 3.0 (weights licensed for non-production use only; it stays a lab
 shadow); published reinforcement-learning checkpoints (pickled files, which can run code when loaded, with
 unverifiable claims); LLM trading agents (they need a paid API or a large local model).
 

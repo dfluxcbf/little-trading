@@ -13,8 +13,9 @@ pytestmark = pytest.mark.requirement("REQ-000000046")
 TODAY = NOW.date()
 
 
-def put(directory, ranker, scores, asof="2026-11-24"):
-    service, model, _ = rankers.SOURCES[ranker]
+def put(directory, ranker, scores, asof="2026-11-24", copy=0):
+    services, model, _ = rankers.SOURCES[ranker]
+    service = services[copy]
     path = directory / "lab" / "service" / "services" / service
     path.mkdir(parents=True)
     con = sqlite3.connect(path / "service.db")
@@ -32,6 +33,27 @@ def test_only_fresh_scores_are_used(tmp_path):
     assert rankers.scores(str(tmp_path), "kronos", TODAY) is None
     with pytest.raises(ValueError):
         rankers.scores(str(tmp_path), "oracle", TODAY)
+
+
+def test_of_two_services_for_a_model_the_newer_session_wins(tmp_path):
+    put(tmp_path, "chronos", {"OLD": 1.0}, "2026-11-24", copy=1)
+    assert rankers.scores(str(tmp_path), "chronos", TODAY)[1] == {"OLD": 1.0}
+    put(tmp_path, "chronos", {"NEW": 1.0}, "2026-11-23", copy=0)
+    assert rankers.scores(str(tmp_path), "chronos", TODAY)[1] == {"OLD": 1.0}
+    con = sqlite3.connect(tmp_path / "lab" / "service" / "services" / "h-f1-chronos-4g" / "service.db")
+    con.execute("UPDATE shadow_scores SET asof = '2026-11-24'")
+    con.commit()
+    con.close()
+    assert rankers.scores(str(tmp_path), "chronos", TODAY)[1] == {"NEW": 1.0}
+
+
+def test_the_copies_keep_the_originals_and_have_4_gb(tmp_path):
+    from little_trading.lab.service import catalog
+    defs = catalog.definitions(tmp_path)
+    for model in ("kronos", "chronos"):
+        assert defs[f"h-f1-{model}"]["resources"]["memory_mb"] == 2048
+        assert defs[f"h-f1-{model}-4g"]["resources"]["memory_mb"] == 4096
+    assert "h-f1-kronos-4g" in defs["shadow-eval-ai"]["config"]["sources"]
 
 
 def test_the_ensemble_averages_ranks_of_companies_two_sources_scored(tmp_path):
