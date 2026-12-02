@@ -600,4 +600,16 @@ def lab_phases(trees: dict) -> dict[str, dict]:
         # about 230 requests on a usual day; the first run asks for about 5,700 (19 minutes at 5 a second); see the service
         "resources": {"threads": 1, "memory_mb": 1536, "timeout_s": 3600},
     }
+    out["fixed-aggressive"] = {
+        "title": "FixedAgressive: every day sell the weakest holding and buy the best company not held, inside the fixed list",
+        "hypothesis": "swapping the lowest-scored holding for the highest-scored company not held every day, on the fixed list only, "
+                      "nets more than the champion's monthly top-10 at 10,000 SEK (prior: low; daily trades pay the courtage minimum)",
+        "kind": "experiment",
+        "entry": "little_trading.lab.services.fixed_aggressive",
+        "config": {"learner": "trees", "trees_params": trees, "seeds": [0, 1, 2], "accounts": [10000, 50000],
+                   "planted_ics": [0.03, 0.1, 0.3], "min_bars": 300},
+        "env": "nn",
+        "schedule": {"kind": "none"},
+        "resources": {"threads": 4, "memory_mb": 3072, "timeout_s": 7200},
+    }
     return out

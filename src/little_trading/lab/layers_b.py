@@ -250,7 +250,7 @@ def run_family(ctx, name: str, variants_for: Callable[..., dict], make: Callable
     cfg = {**DEFAULTS, **ctx.config}
     win = ctx.window(FAMILY)
     spans = hypothesis.spans_in_window(cfg.get("spans") or hypothesis.spans_for(win), win)
-    panel = Panel.from_db(str(ctx.snapshot_path))
+    panel = Panel.from_db(str(ctx.snapshot_path), symbols=cfg.get("symbols"), min_bars=int(cfg.get("min_bars", 300)))
     if not panel.symbols:
         raise Skip("the snapshot has no usable companies")
     start = date.fromisoformat(min(a for a, _ in spans.values()))

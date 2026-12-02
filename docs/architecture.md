@@ -105,6 +105,10 @@ touch the live server. The lab manages **services**, one per alternative or impr
   `h-f1-timesfm` and `h-f1-chronos` are forward-only scorers that write `shadow_scores`, which `shadow-eval` evaluates; no
   historical test of a foundation model counts. `s3-news-shadow` (REQ-000000036) scores S3-NEWS forward with no order placed and
   keeps its own paper book against whole-share SPY and noise, replayed on bars kept as first seen; it is not a `shadow-eval` source.
+- `fixed-aggressive` (lab project FixedAgressive, REQ-000000050, in the catalog, card `docs/lab/cards/fixed-aggressive.md`): trades only the
+  fixed list; after each close it sells the lowest-scored holding at the next open and buys the best-scored company not held (never
+  one already owned), 3, 4 or 6 holdings, forced daily sale or swap only if better, against the champion layer through
+  `lab/layers_b.run_family` (T1 rule on the real scores, `symbols` and `min_bars` in the config choose the panel). Rule in `lab/fixed_aggressive.py`.
 - First services: `snapshot` and `shadow-champion` (forward scores of the control models, the yardstick for every other
   scorer). The bake-off harness (`python -m little_trading.lab`) is unchanged.
 
