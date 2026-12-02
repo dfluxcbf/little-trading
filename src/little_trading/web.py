@@ -1,6 +1,7 @@
 """The web app of the dry-run server: a JSON API over the store and one page that shows it.
 
-Read-only: nothing on the page changes the portfolio, the models or the loops.
+Read-only for trading: nothing on the page changes the portfolio, the models or the loops. The one thing it writes is
+the lab's experimentation projects (REQ-000000049), stored apart from the live database, and only from its own page.
 """
 from __future__ import annotations
 
@@ -9,7 +10,8 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import pwa, report
+from . import holdings, pwa, report
+from .lab_projects import ProjectError, Projects
 from .evaluation import evaluate, trade_stats
 from .store import decode
 from .webpage import PAGE
@@ -22,10 +24,20 @@ def _int(q: dict, key: str, default: int, cap: int = 5000) -> int:
         return default
 
 
+MAX_BODY = 64 * 1024
+
+
 class Api:
-    def __init__(self, server):
+    def __init__(self, server, projects: Projects | None = None):
         self.server = server
         self.store = server.store
+        self._projects = projects
+
+    @property
+    def projects(self) -> Projects:
+        if self._projects is None:
+            self._projects = Projects(self.store.directory)
+        return self._projects
 
     def status(self, q):
         s = self.server.status()
@@ -150,6 +162,44 @@ class Api:
                              "removed": c["data"].get("removed", [])} for c in changes],
                 "quality": evaluate(self.store, self.server.spec.max_hold)["selection"]}
 
+    def _fixed(self) -> list[str]:
+        return list(self.server.config.symbols)
+
+    def coverage(self, q):
+        """Every watched company, fixed ones first, with its history, latest decision and why it has none
+        (REQ-000000047)."""
+        held = list((self.store.get_meta("portfolio") or {}).get("positions", {}))
+        return holdings.coverage(self.store, self._fixed(), self.server.watched(), held)
+
+    def compare(self, q):
+        """The held companies against the fixed ones over a period (REQ-000000048)."""
+        pf = self.store.get_meta("portfolio") or {"positions": {}}
+        period = q.get("period", ["1m"])[0]
+        if period not in holdings.PERIODS:
+            period = "1m"
+        return holdings.compare(self.store, self._fixed(), pf["positions"], period, pf.get("started"),
+                                self.positions(q))
+
+    def lab_projects(self, q):
+        return {"projects": self.projects.list()}
+
+    # --- writes: the lab's projects only ----------------------------------------------------------------------
+    def post(self, path: str, body: dict):
+        p = self.projects
+        if path == "/api/lab_projects/create":
+            return p.create(body.get("title"), body.get("goals"))
+        if path == "/api/lab_projects/update":
+            return p.update(body.get("id"), body.get("title"), body.get("goals"))
+        if path == "/api/lab_projects/run":
+            project = p.run(body.get("id"))
+            self.store.log("lab", f"lab project {project['id']} sent to Claude: {project['title']}",
+                           job_id=project["job_id"], run_id=project["run_id"])
+            return project
+        if path == "/api/lab_projects/delete":
+            p.delete(body.get("id"))
+            return {"deleted": body.get("id")}
+        return None
+
     def report(self, q):
         return report.build(self.store, self.server.spec.max_hold, _int(q, "days", 7, 365), self.server.status())
 
@@ -157,7 +207,7 @@ class Api:
 def make_handler(api: Api):
     routes = {f"/api/{name}": getattr(api, name) for name in (
         "status", "equity", "positions", "trades", "latest", "decisions", "news", "models", "lessons", "events",
-        "evaluation", "symbol", "software", "universe", "lab", "report")}
+        "evaluation", "symbol", "software", "universe", "lab", "report", "coverage", "compare", "lab_projects")}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):  # the store logs what matters; keep stderr quiet
@@ -187,6 +237,33 @@ def make_handler(api: Api):
                 return self._send(500, json.dumps({"error": str(exc)}).encode(), "application/json")
             if isinstance(result, str):
                 return self._send(200, result.encode(), "text/markdown; charset=utf-8")
+            return self._send(200, json.dumps(result, default=str).encode(), "application/json")
+
+        def do_POST(self):  # noqa: N802 - http.server API
+            """The page's own writes (the lab's projects). A custom header that a browser sends cross-site only after a
+            CORS preflight, which this server never answers, and an Origin matching the Host keep other sites out."""
+            url = urlparse(self.path)
+            origin, host = self.headers.get("Origin"), self.headers.get("Host", "")
+            if self.headers.get("X-Little-Trading") != "1" or (origin and urlparse(origin).netloc != host):
+                return self._send(403, b'{"error": "only the web app\'s own page can do this"}', "application/json")
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = -1
+            if not 0 <= length <= MAX_BODY:
+                return self._send(413, b'{"error": "request too large"}', "application/json")
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+                if not isinstance(body, dict):
+                    raise ValueError("a JSON object is expected")
+                result = api.post(url.path, body)
+            except (ProjectError, ValueError) as exc:
+                return self._send(400, json.dumps({"error": str(exc)}).encode(), "application/json")
+            except Exception as exc:
+                api.store.log_error("web", f"{url.path} failed", exc)
+                return self._send(500, json.dumps({"error": str(exc)}).encode(), "application/json")
+            if result is None:
+                return self._send(404, b'{"error": "not found"}', "application/json")
             return self._send(200, json.dumps(result, default=str).encode(), "application/json")
 
     return Handler

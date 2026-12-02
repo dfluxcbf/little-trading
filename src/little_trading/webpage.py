@@ -55,6 +55,11 @@ svg text { fill: var(--muted); font-size: 11px; }
 .two { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); }
 @media (max-width: 560px) { .two { grid-template-columns: 1fr; } }
 .hidden { display: none; }
+.subnav { margin: 0 0 12px; } .subnav button { font: inherit; background: var(--chip); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 12px; cursor: pointer; margin-right: 6px; }
+.subnav button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+textarea { font: inherit; width: 100%; min-height: 110px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+input.wide { width: 100%; }
+.err { color: var(--down); }
 </style>
 </head>
 <body>
@@ -72,7 +77,7 @@ svg text { fill: var(--muted); font-size: 11px; }
 <main id="main"></main>
 <script>
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});  // installable as a phone app
-const TABS = ["Overview", "Universe", "Decisions", "News", "Models", "Lessons", "Live evaluation", "Logs", "Software", "Lab", "Report for Claude"];
+const TABS = ["Overview", "Holdings vs fixed", "Universe", "Decisions", "News", "Models", "Lessons", "Live evaluation", "Logs", "Software", "Lab", "Report for Claude"];
 let tab = localStorageGet("tab") || "Overview", symbol = null;
 const COLORS = ["--s1", "--s2", "--s3", "--s4", "--s5", "--s6"].map(v => getComputedStyle(document.documentElement).getPropertyValue(v).trim());
 
@@ -83,6 +88,12 @@ const money = x => x == null ? "–" : Number(x).toLocaleString(undefined, {mini
 const pct = (x, d = 2) => x == null ? "–" : (x >= 0 ? "+" : "") + (x * 100).toFixed(d) + "%";
 const cls = x => x > 0 ? "up" : x < 0 ? "down" : "";
 const when = ts => ts ? new Date(ts).toLocaleString() : "–";
+async function post(path, body) {
+  const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json", "X-Little-Trading": "1"}, body: JSON.stringify(body)});
+  const out = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(out.error || path + " " + r.status);
+  return out;
+}
 async function get(path) { const r = await fetch(path); if (!r.ok) throw new Error(path + " " + r.status); return path.includes("report") ? r.text() : r.json(); }
 
 function line(series, opts = {}) {
@@ -159,8 +170,31 @@ const views = {
       ${tr.trades.map(t => `<tr><td>${when(t.ts)}</td><td>${esc(t.symbol)}</td><td>${t.side}</td><td>${t.qty}</td><td>${money(t.price)}</td><td>${money(t.fee)}</td><td class="${cls(t.pnl)}">${t.side === "SELL" ? money(t.pnl) : ""}</td><td>${esc(t.reason)}</td></tr>`).join("") || '<tr><td colspan="8" class="muted">No trades yet.</td></tr>'}</table></div></div>`;
   },
 
+  async "Holdings vs fixed"() {
+    const period = localStorageGet("comparePeriod") || "1m";
+    const c = await get("/api/compare?period=" + encodeURIComponent(period));
+    const sm = c.summary, labels = {"1w": "1 week", "1m": "1 month", "3m": "3 months", "6m": "6 months", "1y": "1 year", "start": "since the dry run started"};
+    const kpi = (l, v, sub = "") => `<div class="card kpi"><div class="l">${l}</div><div class="v ${cls(v)}">${pct(v)}</div><div class="l">${sub}</div></div>`;
+    const group = r => r.held && r.fixed ? '<span class="chip">held</span><span class="chip">fixed</span>' : r.held ? '<span class="chip">held</span>' : '<span class="chip">fixed</span>';
+    const rows = c.rows.slice().sort((a, b) => (b.held - a.held) || ((b.change ?? -9) - (a.change ?? -9)));
+    const maxAbs = Math.max(0.0001, ...rows.map(r => Math.abs(r.change || 0)));
+    const chartRows = rows.filter(r => r.series.length);
+    const series = [...chartRows.map(r => ({name: r.symbol + (r.held ? " (held)" : ""), dash: !r.held, points: r.series.map(p => [Date.parse(p[0]), p[1]])})),
+      ...(c.market ? [{name: "SPY", color: "currentColor", dash: true, points: c.market.series.map(p => [Date.parse(p[0]), p[1]])}] : [])];
+    return `<div class="card"><h2>Held companies against the fixed companies</h2><p>Period ${Object.keys(labels).map(k => `<button class="btn ${k === period ? "on" : ""}" data-period="${k}" ${k === period ? 'style="background:var(--accent);color:#fff"' : ""}>${labels[k]}</button>`).join(" ")}</p>
+      <p class="muted">Price change in USD per share from the first session of the period to the latest price (the latest round's while the market is open). The group figures are equal-weight means; the dry run's equity is in its own currency, costs included. A company with less history than the period is measured from its first stored session (marked *).</p></div>
+      <div class="grid">${kpi(`Held (${sm.held_n})`, sm.held_mean)}${kpi(`Fixed (${sm.fixed_n})`, sm.fixed_mean)}${kpi("SPY", sm.market)}
+      ${kpi("Held − fixed", sm.held_mean == null || sm.fixed_mean == null ? null : sm.held_mean - sm.fixed_mean)}${kpi("Dry-run equity", sm.equity, sm.equity_from ? "from " + new Date(sm.equity_from).toLocaleDateString() : "")}</div>
+      <div class="card"><h2>Gain or loss, ${labels[period]}</h2><table><tr><th>Symbol</th><th>Group</th><th>From</th><th>Start (USD)</th><th>Now (USD)</th><th>Change</th><th>Worst fall from a high</th><th>Held since</th><th>Since the buy (USD/share)</th><th>Account P/L</th></tr>
+      ${rows.map(r => r.change == null ? `<tr><td><b>${esc(r.symbol)}</b></td><td>${group(r)}</td><td colspan="8" class="muted">${esc(r.missing)}</td></tr>` : `<tr class="click" data-sym="${esc(r.symbol)}"><td><b>${esc(r.symbol)}</b>${r.name ? `<br><span class="muted">${esc(r.name)}</span>` : ""}</td><td>${group(r)}</td><td>${esc(r.from)}${r.partial ? " *" : ""}</td><td>${money(r.start_price)}</td><td>${money(r.price)}</td>
+        <td><span class="bar" style="width:${Math.abs(r.change) / maxAbs * 70}px;background:var(${r.change >= 0 ? "--up" : "--down"})"></span> <span class="${cls(r.change)}">${pct(r.change)}</span></td><td class="down">${pct(r.drawdown)}</td>
+        <td>${r.position ? esc(r.position.opened_day) : ""}</td><td class="${cls(r.position && r.position.since_buy)}">${r.position ? pct(r.position.since_buy) : ""}</td><td class="${cls(r.position && r.position.gain)}">${r.position && r.position.gain != null ? money(r.position.gain) + " (" + pct(r.position.gain_share) + ")" : ""}</td></tr>`).join("") || '<tr><td colspan="10" class="muted">Nothing held and no fixed companies.</td></tr>'}</table></div>
+      <div class="card"><h2>Change over the period</h2><p class="muted">Solid lines are held, dashed are fixed companies not held.</p>${line(series, {zero: true, h: 300, fmt: y => (y * 100).toFixed(1) + "%"})}</div>
+      ${symbol ? await symbolDetail(symbol) : ""}`;
+  },
+
   async "Universe"() {
-    const u = await get("/api/universe");
+    const [u, cov] = await Promise.all([get("/api/universe"), get("/api/coverage")]);
     const sel = u.selection || {fixed: [], dynamic: [], dropped: [], candidates: 0};
     const q = u.quality;
     return `<div class="grid"><div class="card kpi"><div class="l">Watched</div><div class="v">${u.watched.length}</div></div>
@@ -168,7 +202,10 @@ const views = {
       <div class="card kpi"><div class="l">Dynamic picks</div><div class="v">${sel.dynamic.length}</div></div>
       <div class="card kpi"><div class="l">Candidates ranked</div><div class="v">${u.ranking.length} / ${sel.candidates}</div></div>
       <div class="card kpi"><div class="l">Picks vs left out</div><div class="v ${cls((q.picked_mean ?? 0) - (q.left_out_mean ?? 0))}">${q.days ? pct(q.picked_mean) + " / " + pct(q.left_out_mean) : "–"}</div></div></div>
-      <div class="card"><h2>Fixed</h2>${sel.fixed.map(s => `<span class="chip">${esc(s)}</span>`).join("")}
+      <div class="card"><h2>Fixed companies</h2><p class="muted">Always watched, and not ranked with the candidates below. A company needs 61 sessions of price history before the models decide on it.</p>
+      <table><tr><th>Symbol</th><th>Held</th><th>Sessions stored</th><th>Last close (USD)</th><th>Latest decision</th><th>Score</th><th>Outcome</th><th>Note</th></tr>
+      ${cov.filter(c => c.fixed).map(c => `<tr class="click" data-sym="${esc(c.symbol)}"><td><b>${esc(c.symbol)}</b>${c.name ? `<br><span class="muted">${esc(c.name)}</span>` : ""}</td><td>${c.held ? "yes" : ""}</td><td>${c.sessions}${c.last_day ? ` <span class="muted">to ${esc(c.last_day)}</span>` : ""}</td><td>${money(c.close)}</td>
+        <td>${c.decision ? `${esc(c.decision.action)} <span class="muted">${when(c.decision.ts)}</span>` : "–"}</td><td>${c.decision ? scoreBar(c.decision.score) : ""}</td><td>${c.decision ? esc(c.decision.outcome) : ""}</td><td class="${c.why ? "muted" : ""}">${esc(c.why || "")}</td></tr>`).join("") || '<tr><td colspan="8" class="muted">No fixed companies.</td></tr>'}</table>
       ${u.held.filter(s => !u.watched.slice(0, sel.fixed.length + sel.dynamic.length).includes(s)).length ? `<p class="muted">Also watched because held: ${u.held.map(esc).join(" ")}</p>` : ""}</div>
       <div class="two"><div class="card"><h2>Dynamic picks (selected ${when(sel.at)})</h2><p class="muted">Ranked by the decision score, then by dollar volume (while no model has skill every score is 0). A pick stays while it ranks in the top 45.</p>
       <table><tr><th>Rank</th><th>Symbol</th><th>Score</th><th>Why</th><th>Picked since</th></tr>${sel.dynamic.map(d => `<tr class="click" data-sym="${esc(d.symbol)}"><td>${d.rank}</td><td><b>${esc(d.symbol)}</b></td><td>${scoreBar(d.score)}</td><td class="muted">${esc(d.reason)}</td><td>${when(d.since)}</td></tr>`).join("") || '<tr><td colspan="5" class="muted">No selection yet.</td></tr>'}</table></div>
@@ -176,17 +213,22 @@ const views = {
       <h2>Do picks beat the candidates left out?</h2><p class="muted">Close on the selection day to the close one holding period later; ${q.days} matured selection days (${q.picked_n} picked, ${q.left_out_n} left out).</p>
       ${line([{name: "picked", points: q.per_day.map(d => [Date.parse(d.day), d.picked])}, {name: "left out", dash: true, points: q.per_day.map(d => [Date.parse(d.day), d.left_out])}], {zero: true, h: 160, fmt: y => (y * 100).toFixed(1) + "%"})}</div></div>
       <div class="card"><h2>Full ranking of the latest selection</h2><table><tr><th>Rank</th><th>Symbol</th><th>Score</th><th>Picked</th></tr>${u.ranking.map(r => `<tr><td>${r.rank}</td><td>${esc(r.symbol)}</td><td>${scoreBar(r.score)}</td><td>${r.picked ? "yes" : ""}</td></tr>`).join("")}</table>
-      <details><summary class="muted">Dropped candidates (${sel.dropped.length})</summary><pre>${esc(sel.dropped.join("\n"))}</pre></details></div>`;
+      <details><summary class="muted">Dropped candidates (${sel.dropped.length})</summary><pre>${esc(sel.dropped.join("\n"))}</pre></details></div>
+      ${symbol ? await symbolDetail(symbol) : ""}`;
   },
 
   async "Decisions"() {
-    const [rows, s] = await Promise.all([get("/api/latest"), get("/api/status")]);
+    const [rows, s, cov] = await Promise.all([get("/api/latest"), get("/api/status"), get("/api/coverage")]);
+    const fixedSet = new Set(cov.filter(c => c.fixed).map(c => c.symbol)), decided = new Set(rows.map(d => d.symbol));
+    const missing = cov.filter(c => !decided.has(c.symbol));
+    const stale = Object.fromEntries(cov.filter(c => c.decision && c.why).map(c => [c.symbol, c.why]));
     let html = `<div class="card"><h2>Latest decision per symbol</h2><p class="muted">${s.strategy === "index" ? NOT_ACTED + "With <code>--strategy models</code>: " : s.strategy === "focus" ? "The focus strategy has its own books and exits; the rules below on repeats, pacing and stops apply to <code>--strategy models</code>. " : ""}score = conviction × skill-weighted votes of the models with measured skill (the technical rule is one of them); no skill means score 0 and waiting. A BUY or SELL signal (≥ +0.15 / ≤ −0.15) must repeat 3 rounds in a row before it is acted on; buys are paced (1 per round, 2 per day). Stop loss and max hold act at once. Click a row for its history and inputs.</p>
       <table><tr><th>Symbol</th><th>Action</th><th>Score</th><th>Technical (raw)</th><th>Models</th><th>Votes (weight)</th><th>Headlines</th><th>Outcome</th><th>At</th></tr>
-      ${rows.map(d => `<tr class="click" data-sym="${esc(d.symbol)}"><td><b>${esc(d.symbol)}</b></td><td>${d.action}</td><td>${scoreBar(d.score)}</td>
+      ${missing.map(c => `<tr class="click" data-sym="${esc(c.symbol)}"><td><b>${esc(c.symbol)}</b>${c.fixed ? ' <span class="chip">fixed</span>' : ""}${c.held ? ' <span class="chip">held</span>' : ""}</td><td colspan="8" class="muted">No decision: ${esc(c.why)}</td></tr>`).join("")}
+      ${rows.map(d => `<tr class="click" data-sym="${esc(d.symbol)}"><td><b>${esc(d.symbol)}</b>${fixedSet.has(d.symbol) ? ' <span class="chip">fixed</span>' : ""}${stale[d.symbol] ? `<br><span class="muted">${esc(stale[d.symbol])}</span>` : ""}</td><td>${d.action}</td><td>${scoreBar(d.score)}</td>
         <td class="${cls(d.components.technical)}">${d.components.technical.toFixed(3)}</td><td class="${cls(d.components.models)}">${d.components.models.toFixed(3)} <span class="muted">× ${d.components.conviction ?? d.components.model_share}</span></td>
         <td>${Object.entries(d.components.votes).map(([k, v]) => `<span class="chip ${cls(v)}">${esc(k)} ${v.toFixed(2)} (${d.components.weights[k]})</span>`).join("")}</td>
-        <td>${d.inputs.news_count}</td><td>${esc(d.outcome)} <span class="muted">${esc(d.detail)}</span></td><td>${when(d.ts)}</td></tr>`).join("") || '<tr><td colspan="9" class="muted">No decision yet: rounds run while the US market is open.</td></tr>'}</table></div>`;
+        <td>${d.inputs.news_count ?? ""}</td><td>${esc(d.outcome)} <span class="muted">${esc(d.detail)}</span></td><td>${when(d.ts)}</td></tr>`).join("") || '<tr><td colspan="9" class="muted">No decision yet: rounds run while the US market is open.</td></tr>'}</table></div>`;
     if (symbol) html += await symbolDetail(symbol);
     return html;
   },
@@ -266,6 +308,41 @@ const views = {
   },
 
   async "Lab"() {
+    const sub = localStorageGet("labSub") || "Services";
+    const nav = `<div class="subnav">${["Services", "Projects"].map(x => `<button class="${x === sub ? "on" : ""}" data-labsub="${x}">${x}</button>`).join("")}</div>`;
+    return nav + (sub === "Projects" ? await labProjects() : await labServices());
+  },
+
+  async "Report for Claude"() {
+    const text = await get("/api/report?days=7");
+    return `<div class="card"><h2>Report for Claude</h2><p><button class="btn" id="copy">Copy</button> <a class="btn" href="/api/report?days=7" download="little-trading-report.md">Download .md</a>
+      <span class="muted">Paste it into Claude Code in the little-trading repository and ask what to improve.</span></p><pre id="report">${esc(text)}</pre></div>`;
+  },
+};
+
+let projectNote = "";
+const RUN_STATE = {draft: "not started", queued: "queued in little-workshop", running: "Claude is working", awaiting_finish: "waiting for your review",
+  finished: "finished: merged into dev", skipped: "skipped: branch left as it is", failed: "failed", error: "could not start"};
+
+async function labProjects() {
+  const {projects} = await get("/api/lab_projects");
+  const active = p => ["queued", "running", "awaiting_finish"].includes(p.status);
+  return `<div class="card"><h2>Experimentation projects</h2><p class="muted">Write what an experiment should find out. "Ask Claude to implement" starts a Claude Code run through little-workshop on a new branch of little-trading: Claude writes the lab service, its experiment card and the tests that train, test and evaluate the decision making, inside the lab and never in the live trader. The run uses your Claude Code usage. Nothing reaches dev until you review and finish the branch in little-workshop (Dashboard, or <code>lws agent finish-task</code>); then <code>little-trading lab service create &lt;id&gt; --catalog</code> starts the experiment.</p>
+    ${projectNote ? `<p class="err">${esc(projectNote)}</p>` : ""}
+    <p><input class="wide" id="np-title" maxlength="120" placeholder="Title, e.g. Do earnings surprises improve the monthly book?"></p>
+    <p><textarea id="np-goals" placeholder="Goals: the question, what to train or change, how it is tested and evaluated, what result would count as better"></textarea></p>
+    <p><button class="btn" data-project-action="create">Create project</button></p></div>
+    ${projects.map(p => `<div class="card" data-project="${p.id}"><h2>${esc(p.title)} <span class="chip ${p.status === "failed" || p.status === "error" ? "down" : p.status === "awaiting_finish" ? "warn" : ""}">${esc(RUN_STATE[p.status] || p.status)}</span></h2>
+      <p class="muted">Project ${p.id} · created ${when(p.created)} · updated ${when(p.updated)}${p.branch ? ` · branch <code>${esc(p.branch)}</code>` : ""}${p.run_id ? ` · run <code>${esc(p.run_id)}</code>` : ""}</p>
+      ${active(p) ? `<pre>${esc(p.goals)}</pre>` : `<p><input class="wide" data-field="title" maxlength="120" value="${esc(p.title)}"></p><p><textarea data-field="goals">${esc(p.goals)}</textarea></p>
+      <p><button class="btn" data-project-action="update">Save</button> <button class="btn" data-project-action="run">${p.runs.length ? "Ask Claude again" : "Ask Claude to implement"}</button> <button class="btn" data-project-action="delete">Delete</button></p>`}
+      ${p.error ? `<p class="err">${esc(p.error)}</p>` : ""}
+      ${p.summary ? `<h2>Claude's summary</h2><pre>${esc(p.summary)}</pre>` : ""}
+      ${p.report ? `<details><summary class="muted">Change report</summary><pre>${esc(p.report)}</pre></details>` : ""}
+      ${p.runs.length > 1 ? `<details><summary class="muted">Earlier runs (${p.runs.length})</summary><table>${p.runs.map(r => `<tr><td>${when(r.ts)}</td><td>${esc(r.run_id || r.job_id || "")}</td><td>${esc(r.status || "")}</td></tr>`).join("")}</table></details>` : ""}</div>`).join("") || '<div class="card muted">No projects yet.</div>'}`;
+}
+
+async function labServices() {
     const lab = await get("/api/lab");
     const st = lab.lab || {};
     const sched = s => s.kind === "daily_after_close" ? `weekdays, close + ${s.minutes} min` : s.kind === "every" ? `every ${s.seconds} s` : s.kind === "once" ? `once ${s.at}` : "off";
@@ -282,14 +359,7 @@ const views = {
       <div class="card"><h2>Gaps</h2><p class="muted">Slots the lab missed. They are never run late: forward scoring must not use data the model could not have had.</p><table><tr><th>Service</th><th>Slot</th><th>Why</th></tr>
       ${(lab.gaps || []).map(g => `<tr><td>${esc(g.service_id)}</td><td>${when(g.slot)}</td><td class="muted">${esc(g.reason)}</td></tr>`).join("") || '<tr><td colspan="3" class="muted">None.</td></tr>'}</table></div></div>
       <div class="card"><h2>Lab events</h2><table>${(lab.events || []).map(e => `<tr><td class="muted" style="white-space:nowrap">${when(e.ts)}</td><td><span class="chip">${esc(e.kind)}</span></td><td>${esc(e.service_id || "")}</td><td>${esc(e.message)}</td></tr>`).join("")}</table></div>`;
-  },
-
-  async "Report for Claude"() {
-    const text = await get("/api/report?days=7");
-    return `<div class="card"><h2>Report for Claude</h2><p><button class="btn" id="copy">Copy</button> <a class="btn" href="/api/report?days=7" download="little-trading-report.md">Download .md</a>
-      <span class="muted">Paste it into Claude Code in the little-trading repository and ask what to improve.</span></p><pre id="report">${esc(text)}</pre></div>`;
-  },
-};
+}
 
 async function symbolDetail(sym) {
   const [d, decs] = await Promise.all([get("/api/symbol?symbol=" + encodeURIComponent(sym)), get("/api/decisions?limit=1&symbol=" + encodeURIComponent(sym))]);
@@ -319,15 +389,52 @@ document.addEventListener("click", async e => {
   if (t) { tab = t.dataset.tab; localStorageSet("tab", tab); symbol = null; return render(); }
   const r = e.target.closest("tr[data-sym]");
   if (r) { symbol = r.dataset.sym; await render(); document.querySelectorAll(".card")[1]?.scrollIntoView({behavior: "smooth"}); }
+  const sub = e.target.closest("[data-labsub]");
+  if (sub) { localStorageSet("labSub", sub.dataset.labsub); projectNote = ""; dirty = false; return render(); }
+  const per = e.target.closest("[data-period]");
+  if (per) { localStorageSet("comparePeriod", per.dataset.period); return render(); }
+  const act = e.target.closest("[data-project-action]");
+  if (act) return projectAction(act);
   if (e.target.id === "copy") { try { await navigator.clipboard.writeText(document.getElementById("report").textContent); e.target.textContent = "Copied"; } catch (err) { e.target.textContent = "Copy failed"; } }
 });
+async function projectAction(btn) {
+  const kind = btn.dataset.projectAction, card = btn.closest("[data-project]"), id = card ? Number(card.dataset.project) : null;
+  const field = f => card.querySelector(`[data-field="${f}"]`).value;
+  try {
+    if (kind === "create") {
+      await post("/api/lab_projects/create", {title: document.getElementById("np-title").value, goals: document.getElementById("np-goals").value});
+    } else if (kind === "update") {
+      await post("/api/lab_projects/update", {id, title: field("title"), goals: field("goals")});
+    } else if (kind === "run") {
+      if (!confirm("Start a Claude Code run on a new branch of little-trading for this project? It uses your Claude Code usage, and the result waits for your review.")) return;
+      await post("/api/lab_projects/update", {id, title: field("title"), goals: field("goals")});
+      btn.disabled = true; btn.textContent = "Starting…";
+      await post("/api/lab_projects/run", {id});
+    } else if (kind === "delete") {
+      if (!confirm("Delete this project? Its branch, if any, stays.")) return;
+      await post("/api/lab_projects/delete", {id});
+    }
+    projectNote = ""; dirty = false;
+  } catch (err) { projectNote = err.message; }
+  render();
+}
+
+let dirty = false;
+document.addEventListener("input", e => { if (e.target.closest("[data-project]") || ["np-title", "np-goals"].includes(e.target.id)) dirty = true; });
+function editing() {
+  if (dirty && tab === "Lab") return true;
+  const a = document.activeElement;
+  if (a && ["INPUT", "TEXTAREA"].includes(a.tagName)) return true;
+  return [...document.querySelectorAll("#np-title, #np-goals")].some(x => x.value);
+}
+
 document.addEventListener("change", e => {
   if (e.target.id === "news-sym") { localStorageSet("newsSym", e.target.value); render(); }
   if (e.target.id === "log-kind") { localStorageSet("logKind", e.target.value); render(); }
   if (e.target.id === "log-level") { localStorageSet("logLevel", e.target.value); render(); }
 });
 header(); render();
-setInterval(() => { header(); if (!["Report for Claude", "Logs"].includes(tab) && !document.querySelector("details[open]")) render(); }, 30000);
+setInterval(() => { header(); if (!["Report for Claude", "Logs"].includes(tab) && !document.querySelector("details[open]") && !editing()) render(); }, 30000);
 </script>
 </body>
 </html>

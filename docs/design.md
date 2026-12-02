@@ -257,11 +257,30 @@ required: without it `serve` refuses, because real trading is not implemented ye
 - **Learning loop.** After each close: final bars, retraining, a new selection, news history for new picks,
   the live evaluation of matured decisions (what
   each action and each model's votes were followed by), lessons, and `reports/<date>.md`.
-- **Following it.** The web app (`web.py`, read-only, port 8765, localhost by default) shows equity against
+- **Following it.** The web app (`web.py`, port 8765, localhost by default; read-only for trading) shows equity against
   the benchmark, positions, trades, every decision with its inputs, votes, explanations and headlines, the
   news feed, the model leaderboard and its history, lessons, the live evaluation, the event log, loop status
   and results by software version. Every event also goes to `logs/<date>.jsonl`; `report` (and the web app's
   "Report for Claude" tab) writes the Markdown summary meant to be handed to Claude with the code.
+- **Every fixed company** (REQ-000000047). The Universe tab lists each fixed company with its stored history, last
+  close, whether it is held and its latest decision, and the Decisions tab lists a watched company with no decision,
+  saying why: a company with fewer than 61 sessions of history (such as ANT, listed in November 2026) is skipped by every
+  round, since the longest feature needs them.
+- **Holdings vs fixed** (REQ-000000048, `holdings.py`). A tab compares the companies held with the fixed ones over 1
+  week, 1, 3 or 6 months, a year, or since the dry run started: each one's price change (to the latest round's price
+  while the market is open), its worst fall from a high in the period, a held position's account gain since its buy,
+  the equal-weight mean of each group against SPY and the dry run's equity, and a chart of each company's change. A
+  company with less history than the period is measured from its first session and marked.
+- **Lab projects** (REQ-000000049, `lab_projects.py`). Lab > Projects is where the user writes an experimentation
+  project: a title and goals. "Ask Claude to implement" starts `lws agent run-task` for little-trading on a new
+  feature branch with manual review, with a brief that keeps the work in the lab (a service, its card, network-free
+  tests that train, test and evaluate decision making, the lab's windows and trial ledger; never the live engine,
+  server, store or portfolio; restricted issuers excluded). The page shows the run's status, branch and Claude's
+  summary, read back from `lws agent runs` at most every 20 seconds while a run is active. Nothing reaches `dev` until
+  the user finishes the branch in little-workshop. Projects live in `<data dir>/lab/projects.db`, apart from the live
+  database; they are the web app's only writes, accepted only with the page's own `X-Little-Trading` header and a
+  matching Origin, so another site cannot start a run. Each run uses the user's Claude Code usage, and the page says so
+  before starting one.
 - **On the phone.** The web app is installable (a PWA, `pwa.py`): a manifest, a service worker and icons, so
   Android installs it from Chrome as an app. The service worker only keeps the page itself for opening while
   offline; the data is live and never cached. little-workshop runs the server (port 8775) and publishes it on

@@ -29,7 +29,9 @@ All under `src/little_trading/`, standard library only.
 | `rankers.py` | The selectable ranker of the focus books: reads the lab's stored scores, checks their age, builds the ensemble |
 | `universe.py` | Fixed companies, candidate pool, Yahoo screener, ranking with hysteresis |
 | `server.py` | `serve --dry-run`: catch-up, news, trade, daily and heartbeat loops in threads; the dynamic selection; after the close, the finished session's bars for every stored company |
-| `web.py`, `webpage.py` | Read-only JSON API and the single-page web app |
+| `web.py`, `webpage.py` | JSON API (read-only, except the lab's projects) and the single-page web app |
+| `holdings.py` | Every watched company's coverage and why it has no decision; held against fixed companies over a period |
+| `lab_projects.py` | Lab experimentation projects: their store (`lab/projects.db`) and the little-workshop agent runs that implement them |
 | `pwa.py` | What makes the web app installable on a phone: manifest, service worker, icons drawn as PNG |
 | `report.py` | Markdown report for Claude |
 | `cli.py` | `simulate`, `recommend`, `train`, `live`, `run`, `serve`, `report`, `lab`; `--offline` for synthetic data |
@@ -72,7 +74,7 @@ touch the live server. The lab manages **services**, one per alternative or impr
   database. A check (`lab/service/isolation.py`, run when a service is registered and again in the tests) follows every
   import of a service and refuses it if it can reach the engine, server, store, web or data-fetching code.
 - Lab-wide caps: 8 threads and 5 GB by default, at low priority, so the live training round is not starved.
-- The live web app has a read-only Lab tab (`/api/lab`, read from the registry). Autostart with the live server is off by
+- The live web app has a Lab tab: Services, read-only (`/api/lab`, read from the registry), and Projects (`/api/lab_projects`), where the user's experimentation projects are sent to Claude as little-workshop agent runs (REQ-000000049). Autostart with the live server is off by
   default and never raises. With the lab down, `lab status` and the Lab tab name the slots already past their grace, which
   a start can only record as gaps (REQ-000000037); `lab gaps` and `lab events` read the registry, so they work then too.
 - Foundations (REQ-000000024): `little-trading lab ledger seed` counts each run of the bake-off database as one trial
