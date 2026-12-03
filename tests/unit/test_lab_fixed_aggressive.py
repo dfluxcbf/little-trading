@@ -223,6 +223,19 @@ def test_it_is_a_scheduled_scorer_isolated_from_the_trading_code_with_a_complete
     assert cards.check(text) == [] and cards.parse(text)["leak test"].split("::")[-1] in globals()
 
 
+@pytest.mark.requirement(REQ)
+def test_the_tab_reads_the_view_without_loading_a_model_library():
+    """The web app imports the service module for its `view`: that must not pull torch or scikit-learn into the server."""
+    import os
+    import subprocess
+    import sys
+    code = ("import sys, little_trading.lab.services.fixed_aggressive as m; assert callable(m.view); "
+            "assert not {'torch', 'sklearn'} & set(sys.modules), sorted(sys.modules)")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                         env={**os.environ, "PYTHONPATH": str(ROOT / "src")})
+    assert out.returncode == 0, out.stderr
+
+
 # --- the project's tab -----------------------------------------------------------------------------------------------
 class FakeLab:
     def __init__(self):

@@ -122,7 +122,7 @@ def test_a_service_that_imports_trading_code_directly_or_through_a_helper_is_ref
 @pytest.mark.requirement(REQ)
 def test_live_code_touches_the_lab_only_through_the_light_controller():
     allowed = {"little_trading.lab.service.layout", "little_trading.lab.service.registry", "little_trading.lab.service.catalog",
-               "little_trading.lab.service.schedule"}
+               "little_trading.lab.service.schedule", "little_trading.lab.service.settings"}  # settings: REQ-000000050
     for path in SRC.glob("*.py"):
         if path.name == "labctl.py":
             continue
