@@ -9,7 +9,8 @@ portfolio. The run's status, branch and summary are read back from `lws agent ru
 
 Once a project's service is in the running code's catalog (the branch was finished and deployed), the project gets its own
 tab in Lab (REQ-000000050): the service's state and runs, Start and Stop, a form for the settings its catalog entry
-declares (`lab/service/settings.py`), and what its module's `view(db)` reads from its own database. A project's services
+declares (`lab/service/settings.py`), and what the `view(db)` of the module its entry names in `view`
+(standard library only, as the live server has no numpy) reads from its own database. A project's services
 are the catalog entries whose `project` is its title and the ids its change report names in `lab service create <id>`.
 """
 from __future__ import annotations
@@ -47,8 +48,9 @@ Implement these goals as lab work for training, testing and evaluating decision 
 - Never change the live engine, server, store, portfolio or web app, never place an order, and keep restricted
   issuers out (restricted.py).
 - Give the project its tab in Lab: set `"project": "{title}"` on the service's catalog entry; declare what the user may
-  change as the entry's `settings` schema (lab/service/settings.py); and give the service module a `view(db)` that reads
-  its own service.db into statistics, series and tables (see lab/services/fixed_aggressive.py).
+  change as the entry's `settings` schema (lab/service/settings.py); and write a standard-library-only module with a
+  `view(db)` that reads its service.db into statistics, series and tables, named by the entry's `view` (the live
+  server has no numpy; see lab/services/fixed_aggressive_view.py).
 - Register a requirement for the behaviour, tag the tests with it and cite it in the commit.
 - Run `python3 -m pytest tests/unit` and report the results, what the experiment measures, and how the user runs it
   (`little-trading lab service create <id> --catalog`, then start it, or Start on the project's tab). Say plainly what
@@ -349,10 +351,12 @@ def service_tab(sid: str, d: dict, reg, layout) -> dict:
            "runs": [{k: r.get(k) for k in ("id", "trigger", "state", "started_at", "finished_at", "message")}
                     for r in reg.runs(sid, 8)] if row else [],
            "settings": settings.form(d["settings"], cfg) if d.get("settings") else [], "view": None}
+    if not d.get("view"):  # no view module: the tab shows its state and runs (the service's own module may need numpy)
+        return out
     path = layout.service_dir(sid) / "service.db"
     try:
-        mod = importlib.import_module(d["entry"])
-    except Exception as exc:  # noqa: BLE001 - a service whose module cannot load still shows its state
+        mod = importlib.import_module(d["view"])  # standard library only: the live server has no numpy
+    except Exception as exc:  # noqa: BLE001 - a view that cannot load still leaves the service's state on the tab
         out["view"] = {"error": f"{type(exc).__name__}: {exc}"}
         return out
     if hasattr(mod, "view") and path.exists():

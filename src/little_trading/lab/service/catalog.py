@@ -630,6 +630,7 @@ def lab_phases(trees: dict) -> dict[str, dict]:
         "config": {**{k: v["default"] for k, v in FIXED_AGGRESSIVE_SETTINGS.items()}, "trees_params": trees,
                    "min_bars": 70},
         "settings": FIXED_AGGRESSIVE_SETTINGS,
+        "view": "little_trading.lab.services.fixed_aggressive_view",
         "project": "FixedAgressive",
         "env": "nn",
         "schedule": {"kind": "daily_after_close", "minutes": 130},

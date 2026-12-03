@@ -224,13 +224,15 @@ def test_it_is_a_scheduled_scorer_isolated_from_the_trading_code_with_a_complete
 
 
 @pytest.mark.requirement(REQ)
-def test_the_tab_reads_the_view_without_loading_a_model_library():
-    """The web app imports the service module for its `view`: that must not pull torch or scikit-learn into the server."""
+def test_the_tab_reads_the_view_with_the_standard_library_only(tmp_path):
+    """The web app imports the module the catalog entry names in `view`; the live server's environment has no numpy."""
     import os
     import subprocess
     import sys
-    code = ("import sys, little_trading.lab.services.fixed_aggressive as m; assert callable(m.view); "
-            "assert not {'torch', 'sklearn'} & set(sys.modules), sorted(sys.modules)")
+    entry = catalog.definitions(tmp_path)["fixed-aggressive"]["view"]
+    assert entry == "little_trading.lab.services.fixed_aggressive_view" and BOOK.view.__module__ == entry
+    code = (f"import sys, {entry} as m; assert callable(m.view); "
+            "assert not {'numpy', 'torch', 'sklearn'} & set(sys.modules), sorted(sys.modules)")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                          env={**os.environ, "PYTHONPATH": str(ROOT / "src")})
     assert out.returncode == 0, out.stderr
