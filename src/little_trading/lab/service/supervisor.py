@@ -25,7 +25,7 @@ from datetime import datetime, timedelta, timezone
 from importlib import util as importlib_util
 from pathlib import Path
 
-from . import catalog, envs, isolation, schedule
+from . import catalog, envs, isolation, schedule, settings
 from .layout import Layout
 from .registry import Registry, now_iso
 
@@ -482,6 +482,22 @@ class Supervisor:
         self.reg.update_service(id, **fields)
         self.reg.event("service", f"schedule: {schedule.describe(sched)}", id)
         return {"service": self._summary(self._need(id))}
+
+    def cmd_service_configure(self, id: str, config: dict | None = None) -> dict:
+        """Merges the user's settings into a service's registered config (REQ-000000050). Only the keys of the settings
+        schema its catalog entry declares, each checked against it; the next run reads them."""
+        s = self._need(id)
+        schema = (catalog.definitions(self.layout.data_dir).get(id) or {}).get("settings")
+        if not schema:
+            raise LabError(f"{id} has no settings the user can change")
+        clean = settings.validate(schema, config or {}, s["config"])
+        if not clean:
+            return {"config": settings.apply(schema, s["config"]), "changed": {}}
+        changed = {k: v for k, v in clean.items() if settings.apply(schema, s["config"]).get(k) != v}
+        self.reg.update_service(id, config={**s["config"], **clean})
+        if changed:
+            self.reg.event("service", "settings: " + ", ".join(f"{k}={v}" for k, v in changed.items()), id)
+        return {"config": settings.apply(schema, {**s["config"], **clean}), "changed": changed}
 
     def cmd_service_delete(self, id: str, purge: bool = False) -> dict:
         self._need(id)

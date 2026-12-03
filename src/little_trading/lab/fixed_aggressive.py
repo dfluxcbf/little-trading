@@ -67,3 +67,51 @@ def variants(account: float = 10_000.0, broker="avanza-mini", slippage: float = 
         for forced in FORCED:
             out[f"FA k={k} {'forced' if forced else 'if-better'}"] = (swap_daily(k, 1, forced), 1)
     return out
+
+
+# --- the forward book (service `fixed-aggressive`): the same rule on symbols, one session at a time -------------------
+def _finite(x) -> bool:
+    return x is not None and x == x and x not in (float("inf"), float("-inf"))
+
+
+def plan_day(scores: dict[str, float], fixed, held, k: int = 4, swaps: int = 1,
+             forced: bool = True) -> tuple[list[str], list[str]]:
+    """(sell, buy) for the next open. `scores` holds every company scored this session, inside the fixed list or not; only
+    fixed companies are bought or kept. The `swaps` lowest-scored holdings are sold (with `forced` even when no candidate
+    scores higher: at least one sale a day while a fixed company is not held), the best-scored fixed companies not held fill
+    the free places up to `k`, a company already owned is never bought, and one sold today is not bought back today. A
+    holding with no score, or no longer on the fixed list, is sold; a book above `k` sells its weakest extra holdings."""
+    fixed = set(fixed)
+    s = {sym: float(v) for sym, v in scores.items() if sym in fixed and _finite(v)}
+    held = list(dict.fromkeys(held))
+    sell = [h for h in held if h not in s]
+    keep = sorted((h for h in held if h in s), key=lambda h: (-s[h], h))
+    sell += keep[k:]  # the number of holdings went down: the weakest extras go first
+    keep = keep[:k]
+    cands = sorted((c for c in s if c not in held), key=lambda c: (-s[c], c))
+    swapped = 0
+    for h in sorted(keep, key=lambda h: (s[h], h)):
+        if swapped >= max(1, swaps) or swapped >= len(cands):
+            break
+        if not forced and s[cands[swapped]] <= s[h]:
+            break
+        keep.remove(h)
+        sell.append(h)
+        swapped += 1
+    buy = cands[:max(0, k - len(keep))]  # never held, so never one sold today
+    return sell, buy
+
+
+def suggestions(scores: dict[str, float], fixed, n: int = 5) -> list[dict]:
+    """Swaps of the fixed list worth looking at: the best-scored companies outside it, each paired with the weakest fixed
+    company left, while the outsider scores higher. Every company scored is read; none of these is traded."""
+    fixed = set(fixed)
+    s = {sym: float(v) for sym, v in scores.items() if _finite(v)}
+    outside = sorted((c for c in s if c not in fixed), key=lambda c: (-s[c], c))
+    inside = sorted((c for c in s if c in fixed), key=lambda c: (s[c], c))
+    out = []
+    for o, i in zip(outside, inside):
+        if len(out) >= n or s[o] <= s[i]:
+            break
+        out.append({"add": o, "drop": i, "add_score": s[o], "drop_score": s[i], "edge": s[o] - s[i]})
+    return out

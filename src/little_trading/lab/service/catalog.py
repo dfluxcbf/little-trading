@@ -25,6 +25,26 @@ K1_COST_CASES = {
     "gross": {"free": True},
 }
 DEFAULT_RESOURCES = {"threads": 2, "memory_mb": 1024, "timeout_s": 1800, "nice": 10}
+BROKER_NAMES = ("avanza-mini", "avanza-small", "avanza-medium", "nordnet-mini", "nordnet-small", "nordnet-medium")
+# What the FixedAgressive project tab lets the user change (lab/service/settings.py; REQ-000000050)
+FIXED_AGGRESSIVE_SETTINGS = {
+    "holdings": {"type": "int", "min": 1, "max": 12, "default": 4, "label": "Companies held",
+                 "help": "How many fixed companies the book holds, in equal parts."},
+    "swaps_per_day": {"type": "int", "min": 1, "max": 12, "default": 1, "max_of": "holdings", "label": "Sales per day",
+                      "help": "The lowest-scored holdings sold at each open."},
+    "forced": {"type": "bool", "default": True, "label": "Sell every day",
+               "help": "On: sell even when no fixed company scores higher. Off: swap only when the newcomer scores higher."},
+    "suggestions": {"type": "int", "min": 0, "max": 30, "default": 5, "label": "Swap suggestions per day",
+                    "help": "Companies outside the fixed list that score above a fixed one, each paired with the fixed one it would replace."},
+    "model": {"type": "choice", "choices": ["trees", "momentum"], "default": "trees", "label": "Scoring model",
+              "help": "trees: the Stage-1 gradient-boosted trees, refitted every session; momentum: the 20-session return."},
+    "horizon": {"type": "int", "min": 1, "max": 20, "default": 5, "label": "Sessions to judge a swap",
+                "help": "A swap or a suggestion is judged by the return of the bought against the sold company over this many sessions."},
+    "account": {"type": "number", "min": 1000, "max": 10_000_000, "default": 10000, "label": "Starting cash (SEK)",
+                "help": "Changing it starts a new book on the next run; the old one's history stays in the database."},
+    "broker": {"type": "choice", "choices": list(BROKER_NAMES), "default": "avanza-mini", "label": "Broker cost model",
+               "help": "Courtage and currency fee of every fill. Changing it starts a new book on the next run."},
+}
 
 
 def trees_params(data_dir: Path) -> dict:
@@ -601,11 +621,28 @@ def lab_phases(trees: dict) -> dict[str, dict]:
         "resources": {"threads": 1, "memory_mb": 1536, "timeout_s": 3600},
     }
     out["fixed-aggressive"] = {
-        "title": "FixedAgressive: every day sell the weakest holding and buy the best company not held, inside the fixed list",
+        "title": "FixedAgressive: a paper book that sells its weakest fixed holding at every open and buys the best fixed "
+                 "company not held; every other company is scored and suggested as a swap",
+        "hypothesis": "forward (T3 shadow): the daily swap inside the fixed list beats SPY and equal weight of the fixed list "
+                      "net of fees, and outsiders scored above a fixed company outperform it over the horizon",
+        "kind": "scorer",
+        "entry": "little_trading.lab.services.fixed_aggressive",
+        "config": {**{k: v["default"] for k, v in FIXED_AGGRESSIVE_SETTINGS.items()}, "trees_params": trees,
+                   "min_bars": 70},
+        "settings": FIXED_AGGRESSIVE_SETTINGS,
+        "project": "FixedAgressive",
+        "env": "nn",
+        "schedule": {"kind": "daily_after_close", "minutes": 130},
+        "resources": {"threads": 2, "memory_mb": 2048, "timeout_s": 3600},
+    }
+    out["fixed-aggressive-backtest"] = {
+        "title": "FixedAgressive backtest: every day sell the weakest holding and buy the best company not held, inside the "
+                 "fixed list, on the development window",
         "hypothesis": "swapping the lowest-scored holding for the highest-scored company not held every day, on the fixed list only, "
                       "nets more than the champion's monthly top-10 at 10,000 SEK (prior: low; daily trades pay the courtage minimum)",
         "kind": "experiment",
-        "entry": "little_trading.lab.services.fixed_aggressive",
+        "project": "FixedAgressive",
+        "entry": "little_trading.lab.services.fixed_aggressive_backtest",
         "config": {"learner": "trees", "trees_params": trees, "seeds": [0, 1, 2], "accounts": [10000, 50000],
                    "planted_ics": [0.03, 0.1, 0.3], "min_bars": 300},
         "env": "nn",

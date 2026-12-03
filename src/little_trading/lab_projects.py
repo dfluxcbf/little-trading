@@ -6,11 +6,18 @@ starts `lws agent run-task` on a new feature branch of little-trading with manua
 and card on that branch and nothing reaches `dev` until the user finishes it in little-workshop. The brief keeps the
 work in the lab (a service under `lab/services/`, its card and its tests) and out of the live engine, server and
 portfolio. The run's status, branch and summary are read back from `lws agent runs`.
+
+Once a project's service is in the running code's catalog (the branch was finished and deployed), the project gets its own
+tab in Lab (REQ-000000050): the service's state and runs, Start and Stop, a form for the settings its catalog entry
+declares (`lab/service/settings.py`), and what its module's `view(db)` reads from its own database. A project's services
+are the catalog entries whose `project` is its title and the ids its change report names in `lab service create <id>`.
 """
 from __future__ import annotations
 
+import importlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -39,10 +46,15 @@ Implement these goals as lab work for training, testing and evaluating decision 
   for training, testing and evaluation; count every variant in the trial ledger; never read the holdout.
 - Never change the live engine, server, store, portfolio or web app, never place an order, and keep restricted
   issuers out (restricted.py).
+- Give the project its tab in Lab: set `"project": "{title}"` on the service's catalog entry; declare what the user may
+  change as the entry's `settings` schema (lab/service/settings.py); and give the service module a `view(db)` that reads
+  its own service.db into statistics, series and tables (see lab/services/fixed_aggressive.py).
 - Register a requirement for the behaviour, tag the tests with it and cite it in the commit.
 - Run `python3 -m pytest tests/unit` and report the results, what the experiment measures, and how the user runs it
-  (`little-trading lab service create <id> --catalog`, then start it). Say plainly what you could not do.
+  (`little-trading lab service create <id> --catalog`, then start it, or Start on the project's tab). Say plainly what
+  you could not do.
 """
+CREATE = re.compile(r"lab service create ([a-z][a-z0-9-]{1,40})")
 
 
 def now_iso() -> str:
@@ -116,7 +128,9 @@ CREATE TABLE IF NOT EXISTS project_runs (
 class Projects:
     """The projects of the Lab > Projects page. `runner` starts and reads the agent runs (injected in tests)."""
 
-    def __init__(self, directory: str, runner=None, clock: Callable[[], float] = time.monotonic):
+    def __init__(self, directory: str, runner=None, clock: Callable[[], float] = time.monotonic, lab_request=None):
+        """`lab_request(layout, cmd, args)` reaches the lab's control socket (`labctl.request`; injected in tests)."""
+        self.directory, self.lab_request = directory, lab_request
         os.makedirs(os.path.join(directory, "lab"), exist_ok=True)
         self.path = os.path.join(directory, "lab", "projects.db")
         self.runner = runner or LwsRunner()
@@ -238,4 +252,117 @@ class Projects:
             for p in projects:
                 p["runs"] = [dict(r) for r in db.execute(
                     "SELECT ts, job_id, run_id, status FROM project_runs WHERE project_id = ? ORDER BY id DESC", [p["id"]])]
+        defs = self.definitions()
+        for p in projects:
+            p["services"] = services_of(p, defs)
         return projects
+
+    # --- an implemented project's tab (REQ-000000050) ------------------------------------------------------------------
+    def definitions(self) -> dict:
+        """The running code's lab catalog."""
+        from pathlib import Path
+
+        from .lab.service import catalog
+        return catalog.definitions(Path(self.directory))
+
+    def get(self, pid) -> dict:
+        with self._db() as db:
+            p = self._get(db, pid)
+        p["services"] = services_of(p, self.definitions())
+        return p
+
+    def tab(self, pid) -> dict:
+        """What the project's tab shows: the lab's state and, per service, its registration, runs, settings and view."""
+        from . import labctl
+        from .lab.service.layout import Layout
+        from .lab.service.registry import Registry
+        p = self.get(pid)
+        defs = self.definitions()
+        layout = Layout(self.directory)
+        out = {"project": {k: p[k] for k in ("id", "title", "goals", "status", "branch")}, "lab": labctl.status(layout),
+               "services": []}
+        reg = None
+        try:
+            if layout.exists:
+                reg = Registry(layout.registry_file, readonly=True)
+            for sid in p["services"]:
+                out["services"].append(service_tab(sid, defs[sid], reg, layout))
+        finally:
+            if reg is not None:
+                reg.close()
+        return out
+
+    def service(self, pid, sid: str, action: str, values: dict | None = None) -> dict:
+        """Start, stop or configure one of the project's services through the lab's control socket."""
+        p = self.get(pid)
+        if sid not in p["services"]:
+            raise ProjectError(f"{sid} is not a service of this project")
+        cmd = {"start": "service.start", "stop": "service.stop", "settings": "service.configure",
+               "create": "service.create"}.get(action)
+        if cmd is None:
+            raise ProjectError(f"unknown action {action!r}")
+        args = {"id": sid}
+        if action == "settings":
+            from .lab.service import settings
+            schema = self.definitions()[sid].get("settings") or {}
+            try:
+                args["config"] = settings.validate(schema, values or {})
+            except settings.SettingsError as exc:
+                raise ProjectError(str(exc)) from None
+        if action == "create":
+            args["catalog_entry"] = True
+        out = self.lab(cmd, args)
+        if not out.get("ok"):
+            raise ProjectError(out.get("error") or f"the lab refused {action}")
+        if action == "create":  # created switched off; start it at once
+            out = self.lab("service.start", {"id": sid})
+            if not out.get("ok"):
+                raise ProjectError(out.get("error") or "the lab could not start it")
+        return out
+
+    def lab(self, cmd: str, args: dict) -> dict:
+        from . import labctl
+        from .lab.service.layout import Layout
+        try:
+            return (self.lab_request or labctl.request)(Layout(self.directory), cmd, args)
+        except labctl.LabDown as exc:
+            raise ProjectError(str(exc)) from None
+
+
+def services_of(p: dict, defs: dict) -> list[str]:
+    """The project's services in the running catalog: entries whose `project` is its title, then ids its report names."""
+    title = (p.get("title") or "").strip().casefold()
+    ids = [sid for sid, d in defs.items() if str(d.get("project") or "").strip().casefold() == title and title]
+    for sid in CREATE.findall((p.get("report") or "") + "\n" + (p.get("summary") or "")):
+        if sid in defs and sid not in ids:
+            ids.append(sid)
+    return ids
+
+
+def service_tab(sid: str, d: dict, reg, layout) -> dict:
+    from .lab.service import schedule, settings
+    row = reg.service(sid) if reg is not None else None
+    cfg = (row or {}).get("config") or d.get("config") or {}
+    out = {"id": sid, "title": d.get("title"), "hypothesis": d.get("hypothesis"), "kind": d.get("kind"),
+           "registered": row is not None, "enabled": bool(row and row["enabled"]),
+           "schedule": schedule.describe((row or d).get("schedule") or {"kind": "none"}),
+           "runs": [{k: r.get(k) for k in ("id", "trigger", "state", "started_at", "finished_at", "message")}
+                    for r in reg.runs(sid, 8)] if row else [],
+           "settings": settings.form(d["settings"], cfg) if d.get("settings") else [], "view": None}
+    path = layout.service_dir(sid) / "service.db"
+    try:
+        mod = importlib.import_module(d["entry"])
+    except Exception as exc:  # noqa: BLE001 - a service whose module cannot load still shows its state
+        out["view"] = {"error": f"{type(exc).__name__}: {exc}"}
+        return out
+    if hasattr(mod, "view") and path.exists():
+        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+        try:
+            out["view"] = mod.view(con)
+        except Exception as exc:  # noqa: BLE001
+            out["view"] = {"error": f"{type(exc).__name__}: {exc}"}
+        finally:
+            con.close()
+    elif hasattr(mod, "view"):
+        out["view"] = {"empty": "No run yet: the service has not written its database."}
+    return out

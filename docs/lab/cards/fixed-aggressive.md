@@ -1,26 +1,25 @@
-# Card: FixedAgressive, a daily swap of the weakest holding inside the fixed list
+# Card: fixed-aggressive
 
-Service `fixed-aggressive` (`src/little_trading/lab/services/fixed_aggressive.py`, layer `fixed_aggressive.swap_daily`).
-Lab project 1 of the web app's Lab > Projects page (REQ-000000050).
+Service `fixed-aggressive` (`src/little_trading/lab/services/fixed_aggressive.py`, rule `fixed_aggressive.plan_day` and
+`fixed_aggressive.suggestions`). Lab project 1, FixedAgressive (REQ-000000050); its tab is Lab > FixedAgressive.
 
-Hypothesis: Selling the holding with the lowest predicted improvement every day and buying the best-predicted company not
-  held, inside the fixed list only, nets more than the champion's monthly top-10 at 10,000 SEK, if the model's daily ranking
-  carries enough edge to pay a daily trade's courtage minimum and currency fee. Prior: low.
-Change: After each close the Stage-1 model scores the fixed companies (`universe.FIXED`, restricted issuers dropped by the
-  panel); at the next open the lowest-scored holding is sold (at least one a day) and the highest-scored company not already
-  held is bought in its place. A company already owned is never bought, a name sold today is not bought back today, and held
-  names are never resized. Equal weight over 3, 4 or 6 holdings; the control "if-better" swaps only when the newcomer scores
-  above the name it replaces.
+Hypothesis: A paper book that every session sells its lowest-scored holding and buys the best-scored fixed company not held
+  beats SPY and an equal-weight book of the fixed list net of fees; and companies outside the fixed list that score above a
+  fixed company outperform it over the horizon (evidence that the fixed list should change).
+Change: After each close every company of the snapshot is scored (Stage-1 trees refitted on rows whose labels were known, or
+  the 20-session momentum rule); only fixed companies are traded at the next open: the weakest holding is sold (at least one a
+  day, or only when a better one scores higher with "Sell every day" off), the best fixed company not held is bought, never one
+  already owned, with 4 holdings by default (the user's setting). Outsiders scored above a fixed company are recorded as swap
+  suggestions and never traded.
 Family: decision layer
-Baseline: the champion layer (hypothesis.BASELINE_LAYER, decision.d1 every 21 sessions, 3 % band) on the same fixed-list
-  panel, scores and broker cost model (avanza-mini, 0.05 % slippage).
-Metric: daily net return in SEK at the 10,000 SEK design target, paired with the baseline; 50,000 SEK reported as sensitivity.
-Pass rule: T1 for decision layers: the paired monthly block-bootstrap difference in net return has a 90 % interval above 0 on
-  both spans (judged on the real Stage-1 tree scores; planted edges 0.03, 0.10, 0.30 and noise are calibration).
-Variants: 6
-Window: development 2019-2023 (spans 2019-01-02 to 2021-06-30 and 2021-07-01 to 2023-12-29)
-Leak test: tests/unit/test_lab_fixed_aggressive.py::test_the_swap_targets_never_depend_on_later_data
-Notes: 6 variants are 3 portfolio sizes times forced or if-better. Companies with under 300 stored sessions (for example
-  recent listings) are left out of the panel, so the list is shorter than 12 until they have history. The champion on a list of
-  at most 12 names holds almost all of them, so it is close to equal weight of the fixed list; the benchmark column
-  (equal weight) is in the cells. Daily trading at 10,000 SEK pays the courtage minimum on every fill, so a pass is unlikely.
+Baseline: SPY and the equal-weight fixed list over the same sessions; a swap against the company it sold; a suggestion against
+  the fixed company it would replace.
+Metric: Net return of the book in SEK (broker cost model, avanza-mini by default) against both baselines; share of swaps and of
+  suggestions whose bought company beat the other over the horizon (5 sessions by default).
+Pass rule: T3 shadow: forward in time, at least 60 sessions, ahead of SPY and of the equal-weight fixed list net of fees, and
+  more than half the matured suggestions won; no gate failure.
+Variants: 1
+Window: forward only (T3 shadow), no historical window
+Leak test: tests/unit/test_lab_fixed_aggressive.py::test_a_decision_uses_no_session_after_it
+Notes: Settings changed on the tab apply from the next run; a new starting cash or broker starts a new book and keeps the old
+  one. The development-window backtest of the same rule (6 variants) is service `fixed-aggressive-backtest`.
