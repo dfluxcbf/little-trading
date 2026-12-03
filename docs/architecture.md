@@ -74,7 +74,7 @@ touch the live server. The lab manages **services**, one per alternative or impr
   database. A check (`lab/service/isolation.py`, run when a service is registered and again in the tests) follows every
   import of a service and refuses it if it can reach the engine, server, store, web or data-fetching code.
 - Lab-wide caps: 8 threads and 5 GB by default, at low priority, so the live training round is not starved.
-- The live web app has a Lab tab: Services, read-only (`/api/lab`, read from the registry), and Projects (`/api/lab_projects`), where the user's experimentation projects are sent to Claude as little-workshop agent runs (REQ-000000049). Autostart with the live server is off by
+- The live web app has a Lab tab: Services, read-only (`/api/lab`, read from the registry), and Projects (`/api/lab_projects`), where the user's experimentation projects are sent to Claude as little-workshop agent runs (REQ-000000049). An implemented project (its service in the running catalog, by the entry's `project` or the `lab service create <id>` its report names) gets its own tab after Projects (`/api/lab_project?id=`, REQ-000000050): the service's state and runs, what its module's `view(db)` reads from its own `service.db` (read-only), and Start, Stop and a settings form (`POST /api/lab_projects/service`) that reach the lab through its control socket; the supervisor's `service.configure` merges only keys of the entry's `settings` schema (`lab/service/settings.py`). Autostart with the live server is off by
   default and never raises. With the lab down, `lab status` and the Lab tab name the slots already past their grace, which
   a start can only record as gaps (REQ-000000037); `lab gaps` and `lab events` read the registry, so they work then too.
 - Foundations (REQ-000000024): `little-trading lab ledger seed` counts each run of the bake-off database as one trial
@@ -105,6 +105,17 @@ touch the live server. The lab manages **services**, one per alternative or impr
   `h-f1-timesfm` and `h-f1-chronos` are forward-only scorers that write `shadow_scores`, which `shadow-eval` evaluates; no
   historical test of a foundation model counts. `s3-news-shadow` (REQ-000000036) scores S3-NEWS forward with no order placed and
   keeps its own paper book against whole-share SPY and noise, replayed on bars kept as first seen; it is not a `shadow-eval` source.
+- `fixed-aggressive` (lab project FixedAgressive, REQ-000000050, a scorer at close + 130 min, card `docs/lab/cards/fixed-aggressive.md`):
+  a forward paper book in its own `service.db`. Each run fills the last decision's orders at the open of the session after it
+  (broker cost model, SEK), marks the book beside SPY and the equal-weight fixed list, scores every company of the snapshot (trees
+  refitted on rows whose labels were known, or momentum), decides inside the fixed list only (`fixed_aggressive.plan_day`: sell the
+  weakest holding, at least one a day unless "Sell every day" is off, buy the best fixed company not held, `holdings` 4 by default)
+  and records outsiders scored above a fixed company as swap suggestions (`fixed_aggressive.suggestions`); swaps and suggestions are
+  judged `horizon` sessions later. Its settings (`catalog.FIXED_AGGRESSIVE_SETTINGS`) are changed on the project's tab; a new starting
+  cash or broker starts a new book.
+- `fixed-aggressive-backtest` (card `docs/lab/cards/fixed-aggressive-backtest.md`): the same rule on the development window, 3, 4 or
+  6 holdings, forced daily sale or swap only if better, against the champion layer through `lab/layers_b.run_family` (T1 rule on the
+  real scores, `symbols` and `min_bars` in the config choose the panel). Rule in `lab/fixed_aggressive.py`.
 - First services: `snapshot` and `shadow-champion` (forward scores of the control models, the yardstick for every other
   scorer). The bake-off harness (`python -m little_trading.lab`) is unchanged.
 

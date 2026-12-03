@@ -308,9 +308,15 @@ const views = {
   },
 
   async "Lab"() {
-    const sub = localStorageGet("labSub") || "Services";
-    const nav = `<div class="subnav">${["Services", "Projects"].map(x => `<button class="${x === sub ? "on" : ""}" data-labsub="${x}">${x}</button>`).join("")}</div>`;
-    return nav + (sub === "Projects" ? await labProjects() : await labServices());
+    const {projects} = await get("/api/lab_projects");
+    // an implemented project (its service is in the running catalog) gets its own tab after Projects (REQ-000000050)
+    const items = [["Services", "Services"], ["Projects", "Projects"],
+      ...projects.filter(p => (p.services || []).length).sort((a, b) => a.id - b.id).map(p => ["project:" + p.id, p.title])];
+    let sub = localStorageGet("labSub") || "Services";
+    if (!items.some(i => i[0] === sub)) sub = "Services";
+    const nav = `<div class="subnav">${items.map(([k, label]) => `<button class="${k === sub ? "on" : ""}" data-labsub="${esc(k)}">${esc(label)}</button>`).join("")}</div>`;
+    if (sub.startsWith("project:")) return nav + await labProjectTab(Number(sub.slice(8)));
+    return nav + (sub === "Projects" ? await labProjects(projects) : await labServices());
   },
 
   async "Report for Claude"() {
@@ -324,10 +330,78 @@ let projectNote = "";
 const RUN_STATE = {draft: "not started", queued: "queued in little-workshop", running: "Claude is working", awaiting_finish: "waiting for your review",
   finished: "finished: merged into dev", skipped: "skipped: branch left as it is", failed: "failed", error: "could not start"};
 
-async function labProjects() {
-  const {projects} = await get("/api/lab_projects");
+const cell = (v, kind) => {
+  if (v == null || v === "") return kind === "text" ? "" : "–";
+  if (kind === "pct") return `<span class="${cls(v)}">${pct(v)}</span>`;
+  if (kind === "pct0") return Math.round(v * 100) + "%";
+  if (kind === "money") return money(v);
+  if (kind === "int") return esc(v);
+  if (kind === "score") return `<span class="${cls(v)}">${Number(v).toFixed(4)}</span>`;
+  return esc(v);
+};
+let serviceNote = "";
+
+async function labProjectTab(id) {
+  const t = await get("/api/lab_project?id=" + id);
+  const lab = t.lab || {};
+  return `<div class="card"><h2>${esc(t.project.title)}</h2><p class="muted">Lab project ${t.project.id}. Paper trading in the lab: it never places an order and never touches the live portfolio.
+    The lab is <span class="chip">${esc(lab.state || "unknown")}</span>${lab.state !== "running" ? ' <span class="down">Start, Stop and settings need the lab running: <code>little-trading lab start</code>.</span>' : ""}</p>
+    ${serviceNote ? `<p class="err">${esc(serviceNote)}</p>` : ""}
+    <details><summary class="muted">Goals</summary><pre>${esc(t.project.goals)}</pre></details></div>
+    ${t.services.map(s => serviceCard(s, t.project.id)).join("")}`;
+}
+
+function settingInput(f) {
+  const attrs = `data-setting="${esc(f.key)}" data-type="${esc(f.type)}"`;
+  if (f.type === "bool") return `<input type="checkbox" ${attrs} ${f.value ? "checked" : ""}>`;
+  if (f.type === "choice") return `<select ${attrs}>${f.choices.map(c => `<option ${c === f.value ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>`;
+  return `<input type="number" ${attrs} value="${esc(f.value)}" ${f.min != null ? `min="${f.min}"` : ""} ${f.max != null ? `max="${f.max}"` : ""} step="${f.type === "int" ? 1 : "any"}">`;
+}
+
+function serviceCard(s, pid) {
+  const v = s.view || {};
+  const state = !s.registered ? "not created" : s.enabled ? "on: " + s.schedule : "off";
+  const buttons = !s.registered ? `<button class="btn" data-svc-action="create">Create and start</button>`
+    : s.enabled ? `<button class="btn" data-svc-action="start">Run now</button> <button class="btn" data-svc-action="stop">Stop</button>`
+    : `<button class="btn" data-svc-action="start">Start</button>`;
+  const kpi = (l, val, c = "", note = "") => `<div class="card kpi"><div class="l">${esc(l)}</div><div class="v ${c}">${val}</div>${note ? `<div class="l">${esc(note)}</div>` : ""}</div>`;
+  let html = `<div class="card" data-svc="${esc(s.id)}" data-pid="${pid}"><h2>${esc(s.id)} <span class="chip ${s.enabled ? "up" : ""}">${esc(state)}</span></h2>
+    <p class="muted">${esc(s.title)}</p><p class="muted">Hypothesis: ${esc(s.hypothesis)}</p><p>${buttons}</p>
+    ${s.runs.length ? `<details><summary class="muted">Runs (${s.runs.length}): last ${esc(s.runs[0].state)} ${when(s.runs[0].started_at)}</summary><table><tr><th>Started</th><th>Trigger</th><th>State</th><th>Message</th></tr>${s.runs.map(r => `<tr><td>${when(r.started_at)}</td><td>${esc(r.trigger)}</td><td>${esc(r.state)}</td><td class="muted">${esc(r.message || "")}</td></tr>`).join("")}</table></details>` : '<p class="muted">No run yet.</p>'}</div>`;
+  if (v.error) html += `<div class="card"><p class="down">Could not read ${esc(s.id)}: ${esc(v.error)}</p></div>`;
+  if (v.empty) html += `<div class="card muted">${esc(v.empty)}</div>`;
+  if (v.stats) html += `<div class="grid">${v.stats.map(x => kpi(x.label, cell(x.value, x.kind), x.kind === "pct" ? cls(x.value) : "", x.note)).join("")}</div>`;
+  if ((v.series || []).some(x => x.points.length)) html += `<div class="card"><h2>Return since the book started</h2>${line(v.series.map(x => ({name: x.name, points: x.points.map(p => [Date.parse(p[0]), p[1]])})), {zero: true, fmt: y => pct(y, 1)})}</div>`;
+  (v.sections || []).forEach(sec => {
+    html += `<div class="card"><h2>${esc(sec.title)}</h2>${sec.note ? `<p class="muted">${esc(sec.note)}</p>` : ""}<div style="overflow-x:auto"><table><tr>${sec.columns.map(c => `<th>${esc(c[0])}</th>`).join("")}</tr>
+      ${sec.rows.map(r => `<tr>${r.map((x, i) => `<td>${cell(x, sec.columns[i][1])}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="${sec.columns.length}" class="muted">None yet.</td></tr>`}</table></div></div>`;
+  });
+  if (s.settings.length) html += `<div class="card" data-svc="${esc(s.id)}" data-pid="${pid}"><h2>Settings</h2><p class="muted">Saved in the lab's registry; the next run uses them.</p>
+    <table>${s.settings.map(f => `<tr><td><b>${esc(f.label || f.key)}</b><br><span class="muted">${esc(f.help || "")}</span></td><td>${settingInput(f)}</td></tr>`).join("")}</table>
+    <p><button class="btn" data-svc-action="settings">Save settings</button></p></div>`;
+  return html;
+}
+
+async function serviceAction(btn) {
+  const card = btn.closest("[data-svc]"), action = btn.dataset.svcAction;
+  const body = {id: Number(card.dataset.pid), service: card.dataset.svc, action};
+  if (action === "settings") {
+    body.values = {};
+    card.querySelectorAll("[data-setting]").forEach(el => {
+      const k = el.dataset.setting, ty = el.dataset.type;
+      body.values[k] = ty === "bool" ? el.checked : ty === "choice" ? el.value : Number(el.value);
+    });
+  }
+  if (action === "stop" && !confirm("Stop " + body.service + "? It stops running after each close until started again.")) return;
+  btn.disabled = true;
+  try { await post("/api/lab_projects/service", body); serviceNote = ""; dirty = false; }
+  catch (err) { serviceNote = err.message; }
+  render();
+}
+
+async function labProjects(projects) {
   const active = p => ["queued", "running", "awaiting_finish"].includes(p.status);
-  return `<div class="card"><h2>Experimentation projects</h2><p class="muted">Write what an experiment should find out. "Ask Claude to implement" starts a Claude Code run through little-workshop on a new branch of little-trading: Claude writes the lab service, its experiment card and the tests that train, test and evaluate the decision making, inside the lab and never in the live trader. The run uses your Claude Code usage. Nothing reaches dev until you review and finish the branch in little-workshop (Dashboard, or <code>lws agent finish-task</code>); then <code>little-trading lab service create &lt;id&gt; --catalog</code> starts the experiment.</p>
+  return `<div class="card"><h2>Experimentation projects</h2><p class="muted">Write what an experiment should find out. "Ask Claude to implement" starts a Claude Code run through little-workshop on a new branch of little-trading: Claude writes the lab service, its experiment card and the tests that train, test and evaluate the decision making, inside the lab and never in the live trader. The run uses your Claude Code usage. Nothing reaches dev until you review and finish the branch in little-workshop (Dashboard, or <code>lws agent finish-task</code>); once it is deployed, the project gets its own tab here, after Projects, to start it, change its settings and follow its results.</p>
     ${projectNote ? `<p class="err">${esc(projectNote)}</p>` : ""}
     <p><input class="wide" id="np-title" maxlength="120" placeholder="Title, e.g. Do earnings surprises improve the monthly book?"></p>
     <p><textarea id="np-goals" placeholder="Goals: the question, what to train or change, how it is tested and evaluated, what result would count as better"></textarea></p>
@@ -390,7 +464,9 @@ document.addEventListener("click", async e => {
   const r = e.target.closest("tr[data-sym]");
   if (r) { symbol = r.dataset.sym; await render(); document.querySelectorAll(".card")[1]?.scrollIntoView({behavior: "smooth"}); }
   const sub = e.target.closest("[data-labsub]");
-  if (sub) { localStorageSet("labSub", sub.dataset.labsub); projectNote = ""; dirty = false; return render(); }
+  if (sub) { localStorageSet("labSub", sub.dataset.labsub); projectNote = ""; serviceNote = ""; dirty = false; return render(); }
+  const svc = e.target.closest("[data-svc-action]");
+  if (svc) return serviceAction(svc);
   const per = e.target.closest("[data-period]");
   if (per) { localStorageSet("comparePeriod", per.dataset.period); return render(); }
   const act = e.target.closest("[data-project-action]");
@@ -420,7 +496,7 @@ async function projectAction(btn) {
 }
 
 let dirty = false;
-document.addEventListener("input", e => { if (e.target.closest("[data-project]") || ["np-title", "np-goals"].includes(e.target.id)) dirty = true; });
+document.addEventListener("input", e => { if (e.target.closest("[data-project]") || e.target.closest("[data-setting]") || ["np-title", "np-goals"].includes(e.target.id)) dirty = true; });
 function editing() {
   if (dirty && tab === "Lab") return true;
   const a = document.activeElement;

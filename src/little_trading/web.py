@@ -1,7 +1,9 @@
 """The web app of the dry-run server: a JSON API over the store and one page that shows it.
 
-Read-only for trading: nothing on the page changes the portfolio, the models or the loops. The one thing it writes is
-the lab's experimentation projects (REQ-000000049), stored apart from the live database, and only from its own page.
+Read-only for trading: nothing on the page changes the portfolio, the models or the loops. What it writes, only from its
+own page, is the lab's experimentation projects (REQ-000000049), stored apart from the live database, and an implemented
+project's lab services (REQ-000000050): start, stop and the settings their catalog entry declares, through the lab's own
+control socket.
 """
 from __future__ import annotations
 
@@ -183,6 +185,10 @@ class Api:
     def lab_projects(self, q):
         return {"projects": self.projects.list()}
 
+    def lab_project(self, q):
+        """An implemented project's tab: its services' state, runs, settings and what each reads from its own database."""
+        return self.projects.tab(q.get("id", [""])[0])
+
     # --- writes: the lab's projects only ----------------------------------------------------------------------
     def post(self, path: str, body: dict):
         p = self.projects
@@ -198,6 +204,12 @@ class Api:
         if path == "/api/lab_projects/delete":
             p.delete(body.get("id"))
             return {"deleted": body.get("id")}
+        if path == "/api/lab_projects/service":
+            sid, action = str(body.get("service") or ""), str(body.get("action") or "")
+            out = p.service(body.get("id"), sid, action, body.get("values"))
+            self.store.log("lab", f"lab project {body.get('id')}: {action} {sid}",
+                           **({"values": body.get("values")} if action == "settings" else {}))
+            return out
         return None
 
     def report(self, q):
@@ -207,7 +219,7 @@ class Api:
 def make_handler(api: Api):
     routes = {f"/api/{name}": getattr(api, name) for name in (
         "status", "equity", "positions", "trades", "latest", "decisions", "news", "models", "lessons", "events",
-        "evaluation", "symbol", "software", "universe", "lab", "report", "coverage", "compare", "lab_projects")}
+        "evaluation", "symbol", "software", "universe", "lab", "report", "coverage", "compare", "lab_projects", "lab_project")}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):  # the store logs what matters; keep stderr quiet
