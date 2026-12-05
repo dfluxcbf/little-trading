@@ -703,6 +703,6 @@ def lab_phases(trees: dict) -> dict[str, dict]:
         "config": {"stockholm_path": None, "models_dir": None, "workers": None},
         "env": "nn",
         "schedule": {"kind": "none"},
-        "resources": {"threads": 8, "memory_mb": 8192, "timeout_s": 7200},
+        "resources": {"threads": 8, "memory_mb": 5120, "timeout_s": 7200},
     }
     return out
