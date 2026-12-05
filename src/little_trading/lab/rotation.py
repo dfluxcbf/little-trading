@@ -36,6 +36,7 @@ class Variant:
     period: int  # days between swaps
     n: int = 4  # companies held; 0 = adaptive
     slice: float = 0.0  # SEK per company when adaptive
+    signal: str = "price"  # "news": the price score plus what the headlines said (lab/news_signal.py)
 
     @property
     def n_label(self) -> str:
@@ -43,7 +44,7 @@ class Variant:
 
     @property
     def key(self) -> str:
-        return f"{self.universe}|{self.broker}|{int(self.cash)}|P{self.period}|N{self.n_label}"
+        return f"{self.universe}|{self.broker}|{int(self.cash)}|P{self.period}|N{self.n_label}" + ("|news" if self.signal == "news" else "")
 
 
 @dataclass
@@ -57,6 +58,7 @@ class Data:
     scores: np.ndarray
     fx: np.ndarray
     spy: np.ndarray  # SPY close in USD, to compare in SEK
+    news_scores: np.ndarray | None = None  # the scores with the news blended in, where there are headlines
 
     def __post_init__(self):
         c = self.close.copy()
@@ -96,6 +98,7 @@ def event_sessions(dates: list[date], period: int) -> list[int]:
 class _Book:
     def __init__(self, v: Variant, data: Data):
         self.v, self.d = v, data
+        self.scores = data.news_scores if v.signal == "news" and data.news_scores is not None else data.scores
         self.cash = float(v.cash)
         self.qty: dict[int, int] = {}
         self.cost: dict[int, float] = {}
@@ -174,7 +177,7 @@ class _Book:
         spread over whoever is below target, the new company first: when the new company is expected to grow less than the
         kept ones they get their share of the cash too. Only when the cash cannot fill the gaps, a kept company far above
         its target is trimmed, and only when the order is worth its fee."""
-        row, fx = self.d.scores[t - 1], float(self.d.fx[t])
+        row, fx = self.scores[t - 1], float(self.d.fx[t])
         kept = [j for j in self.qty if j not in sells and self.price(t, j) is not None]
         order = [int(j) for j in np.argsort(-np.where(np.isfinite(row), row, -np.inf), kind="stable")
                  if np.isfinite(row[j]) and int(j) not in self.qty and int(j) not in sells][:slots + SPARES]
@@ -244,7 +247,7 @@ def run(v: Variant, data: Data) -> dict:
         sells: list[int] = []
         slots = target
         if not first:
-            row = data.scores[t - 1]
+            row = book.scores[t - 1]
             held = sorted(book.qty, key=lambda j: (row[j] if np.isfinite(row[j]) else -np.inf, j))
             held = [j for j in held if book.price(t, j) is not None]
             extra = max(0, len(book.qty) - target)

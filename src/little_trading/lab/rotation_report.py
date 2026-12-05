@@ -148,6 +148,7 @@ const MET = [
 const MK = Object.fromEntries(MET.map(m => [m.k, m]));
 const DIM = {
  universe:{l:'Market', g:v => v.universe === 'us' ? 'US' : 'Stockholm'},
+ signal:{l:'Signal', g:v => v.signal === 'news' ? 'Price + news' : 'Price only'},
  broker:{l:'Broker', g:v => v.broker}, cash:{l:'Starting cash', g:v => v.cash},
  period:{l:'P (days between swaps)', g:v => v.period}, n:{l:'N (companies)', g:v => v.n},
  mode:{l:'N mode', g:v => v.adaptive ? 'adaptive' : 'fixed'}, band:{l:'P region', g:v => v.within ? 'P ≤ ' + D.max_p_recommended : 'P > ' + D.max_p_recommended + ' (benchmark)'},
@@ -161,10 +162,10 @@ const COLORS = ['#4da3ff','#3fb97f','#e5934b','#c678dd','#e5534b','#56d4dd','#d9
 const tip = $('#tip');
 const showTip = (e, html) => { tip.innerHTML = html; tip.style.display = 'block'; const w = tip.offsetWidth, h = tip.offsetHeight; tip.style.left = Math.min(innerWidth - w - 8, e.clientX + 14) + 'px'; tip.style.top = Math.min(innerHeight - h - 8, e.clientY + 14) + 'px'; };
 const hideTip = () => tip.style.display = 'none';
-const vlabel = v => `${DIM.universe.g(v)} · ${v.broker} · ${Math.round(v.cash / 1000)}k · P${v.period} · N${v.n}`;
+const vlabel = v => `${DIM.universe.g(v)} · ${v.broker} · ${Math.round(v.cash / 1000)}k · P${v.period} · N${v.n}${v.signal === 'news' ? ' · +news' : ''}`;
 
 // ---- state ------------------------------------------------------------------------------------------------------
-const F = {universe: new Set([D.dimensions.universe.includes('us') ? 'US' : 'Stockholm']), broker: new Set(), cash: new Set(), period: new Set(), n: new Set()};   // empty = all, except the market: exactly one, the two markets are never mixed
+const F = {universe: new Set([D.dimensions.universe.includes('us') ? 'US' : 'Stockholm']), signal: new Set(['Price only']), broker: new Set(), cash: new Set(), period: new Set(), n: new Set()};   // empty = all, except the market: exactly one, the two markets are never mixed
 const market = () => [...F.universe][0];
 let SEL = [];                   // compared variant ids
 const byId = Object.fromEntries(V.map(v => [v.id, v]));
@@ -190,13 +191,13 @@ const width = host => Math.max(360, host.clientWidth || 800);
 const sel = (id, opts, cur, on) => { const s = el('select', {id}); opts.forEach(([v, l]) => { const o = el('option', {value: v, text: l}); if (String(v) === String(cur)) o.selected = true; s.appendChild(o); }); s.onchange = () => on(s.value); return s; };
 const lab = (t, node) => el('label', {text: t + ' '}, [node]);
 const metOpts = () => MET.map(m => [m.k, m.l]);
-const dimOpts = (none) => [...(none ? [['none', 'none']] : []), ...Object.entries(DIM).filter(([k]) => k !== 'universe').map(([k, d]) => [k, d.l])];
+const dimOpts = (none) => [...(none ? [['none', 'none']] : []), ...Object.entries(DIM).filter(([k]) => k !== 'universe' && k !== 'signal').map(([k, d]) => [k, d.l])];
 
 // ---- filters ----------------------------------------------------------------------------------------------------
 function renderFilters() {
   const box = $('#filters'); box.innerHTML = '';
-  Object.keys(F).forEach(k => { const g = el('div', {class: 'fg'}, [el('label', {text: DIM[k].l})]); const vals = k === 'broker' ? dimVals(k).filter(b => V.some(v => v.broker === b && DIM.universe.g(v) === market())) : dimVals(k); vals.forEach(x => { const c = el('span', {class: 'chip' + (F[k].has(x) ? ' on' : ''), text: k === 'cash' ? (x / 1000) + 'k' : x}); c.onclick = () => { if (k === 'universe') { if (F.universe.has(x)) return; F.universe = new Set([x]); F.broker.clear(); SEL = []; renderSelBadge(); } else { F[k].has(x) ? F[k].delete(x) : F[k].add(x); } renderFilters(); redrawAll(); }; g.appendChild(c); }); box.appendChild(g); });
-  const r = el('div', {class: 'fg'}); r.appendChild(el('button', {class: 'b', text: 'Clear filters', onclick: () => { Object.entries(F).forEach(([k, s]) => { if (k !== 'universe') s.clear(); }); renderFilters(); redrawAll(); }}));
+  Object.keys(F).forEach(k => { const g = el('div', {class: 'fg'}, [el('label', {text: DIM[k].l})]); const vals = k === 'broker' ? dimVals(k).filter(b => V.some(v => v.broker === b && DIM.universe.g(v) === market())) : k === 'signal' ? dimVals(k).filter(x => V.some(v => DIM.signal.g(v) === x && DIM.universe.g(v) === market())) : dimVals(k); vals.forEach(x => { const c = el('span', {class: 'chip' + (F[k].has(x) ? ' on' : ''), text: k === 'cash' ? (x / 1000) + 'k' : x}); c.onclick = () => { if (k === 'universe') { if (F.universe.has(x)) return; F.universe = new Set([x]); F.broker.clear(); F.signal = new Set(['Price only']); SEL = []; renderSelBadge(); } else if (k === 'signal') { if (F.signal.has(x)) return; F.signal = new Set([x]); SEL = []; renderSelBadge(); } else { F[k].has(x) ? F[k].delete(x) : F[k].add(x); } renderFilters(); redrawAll(); }; g.appendChild(c); }); box.appendChild(g); });
+  const r = el('div', {class: 'fg'}); r.appendChild(el('button', {class: 'b', text: 'Clear filters', onclick: () => { Object.entries(F).forEach(([k, s]) => { if (k !== 'universe' && k !== 'signal') s.clear(); }); renderFilters(); redrawAll(); }}));
   r.appendChild(el('button', {class: 'b', text: 'Only P ≤ ' + D.max_p_recommended, onclick: () => { F.period.clear(); dimVals('period').filter(p => p <= D.max_p_recommended).forEach(p => F.period.add(p)); renderFilters(); redrawAll(); }}));
   r.appendChild(el('span', {class: 'mute small', id: 'fcount'})); box.appendChild(r); $('#fcount').textContent = filt().length.toLocaleString() + ' of ' + V.length.toLocaleString() + ' variants';
 }
@@ -443,6 +444,7 @@ function renderMethod() {
 <h3>The grid</h3><ul><li>Markets: ${Object.entries(D.universes).map(([u, x]) => (u === 'us' ? 'US' : 'Stockholm') + ' (' + x.companies + ' companies)').join(', ')}. <b>They are kept separate</b>: each has its own brokers and cost models, every view shows one market at a time, and no variant holds companies of both.</li>
 <li>Starting cash: ${D.dimensions.cash.map(x => x / 1000 + 'k').join(', ')} SEK. P: ${D.dimensions.period.join(', ')} days. N: ${D.dimensions.n.join(', ')}.</li>
 <li>Window: ${D.window[0]} to ${D.window[1]} (5 years). Benchmarks: SPY converted to SEK and the equal-weight buy-and-hold universe.</li></ul>
+<h3>News</h3><ul><li><b>Signal filter:</b> US variants are simulated twice: <b>Price only</b> and <b>Price + news</b> (one is shown at a time). The news score of a company is the decayed sum of the word-based scores of its headlines (half-life 2 sessions), compared across the companies that had headlines that session, and added to the price score with a fixed weight of half the scores' own spread. A company without headlines keeps its price score. A headline counts from the first session on or after its day, so a decision never sees later news.</li><li><b>Coverage is thin:</b> the stored headlines start in 2024-11 for about 60 companies and cover all 411 only from 2026-07. Before that Price + news equals Price only, and Stockholm has no headlines at all. The word score on its own had a rank correlation with the next 5 days of about +0.016 over 2024-11 to 2026-06 (60 companies) and about 0.000 from 2026-07 (411 companies), so a large effect should not be expected from this data.</li></ul>
 <h3>Scores</h3><ul><li>Every company is scored each session by the models the live engine already trained (${D.models.join(', ')}): a skill-weighted vote of the price models, as the engine computes it, from bars up to that close. Nothing is refitted.</li></ul>
 <h3>Why the numbers are optimistic</h3><ul><li><b>Luck of the path:</b> the same strategy with 10k or 15k SEK can end far apart, because whole shares, the starting day and a few lucky picks decide a lot. Trust regions of the grid and the spread between starting-cash levels, not the best single variant.</li><li><b>Tax:</b> profit after tax takes a flat 30 % of a positive profit, as asked. An ISK actually pays a small yearly levy on its value instead, so after-tax figures here are conservative for an ISK.</li><li><b>Look-ahead:</b> the saved models were trained on data up to 2026-11-25, which contains the whole replay. A rotation on those scores sees the future through the model.</li>
 <li><b>Survivorship:</b> the universes are today's companies; those that fell out are missing.</li>

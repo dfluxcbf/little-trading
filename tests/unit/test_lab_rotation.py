@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from datetime import date, timedelta
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from little_trading.lab import rotation as R, rotation_report
+from little_trading.lab import news_signal, rotation as R, rotation_report
 from little_trading.lab.services import rotation_grid as G
 
 REQ = "REQ-000000052"
@@ -83,7 +84,7 @@ def test_a_swap_with_nothing_affordable_is_skipped_and_nothing_is_sold():
 @pytest.mark.requirement(REQ)
 def test_the_grid_covers_the_asked_ranges_and_the_report_is_one_self_contained_file(tmp_path):
     g = G.grid()
-    assert len(g) == 11_250 and {v.universe for v in g} == {"us", "se"}
+    assert len(g) == 16_500 and {v.universe for v in g} == {"us", "se"}
     assert min(v.cash for v in g) == 10_000 and max(v.cash for v in g) == 30_000
     assert min(v.period for v in g) == 7 and max(v.period for v in g) == 400 and any(v.period == 100 for v in g)
     assert {v.n for v in g} == {0, 4, 5, 6, 7, 8, 9, 10} and max(G.SLICES) > 0
@@ -100,7 +101,7 @@ def test_the_grid_covers_the_asked_ranges_and_the_report_is_one_self_contained_f
     html = (tmp_path / "rotation_report.html").read_text()
     payload = re.search(r'<script id="data" type="application/json">(.*?)</script>', html, re.S).group(1)
     results = json.loads(payload.replace("<\\/", "</"))
-    assert len(results["variants"]) == len(small) == 8 and "__DATA__" not in html
+    assert len(results["variants"]) == len(small) == 12 and "__DATA__" not in html
     assert {"SPY (SEK)", "Equal weight of the universe"} <= set(results["benchmarks"]["us"])
     assert "<script src" not in html and "http://" not in html.replace("http://www.w3.org/2000/svg", "")
     assert results["variants"][0]["metrics"]["fees"] >= 0 and len(results["variants"][0]["curve"]) == len(results["days"])
@@ -158,3 +159,42 @@ def test_the_year_bars_read_the_replay_year_returns_for_both_their_scale_and_the
     html = rotation_report.build({"dimensions": {"broker": []}, "variants": [], "benchmarks": {}})
     assert "metrics.years[" not in html  # an old calendar-year lookup gave the axis a 0 % range and bars off the chart
     assert html.count("metrics.year_blocks[yi]") == 2
+
+
+def _news_db(path, rows):
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE news (symbol TEXT, published TEXT, lexicon REAL)")
+    con.executemany("INSERT INTO news VALUES (?,?,?)", rows)
+    con.commit()
+    con.close()
+
+
+@pytest.mark.requirement(REQ)
+def test_a_headline_counts_from_its_own_session_never_before_and_fades(tmp_path):
+    d = make_data(T=30, S=8)
+    db = str(tmp_path / "n.db")
+    day = d.dates[10]
+    _news_db(db, [("S1", day.isoformat() + "T08:00:00+00:00", 0.8), ("S1", day.isoformat() + "T09:00:00+00:00", 0.6)])
+    sent, count = news_signal.sentiment(db, d.dates, d.symbols)
+    assert count[:10].sum() == 0 and sent[:10].sum() == 0  # nothing is known before the day it was published
+    assert sent[10, 1] == pytest.approx(1.4 / (2 + 2.0)) and count[10, 1] == 2
+    assert 0 < sent[14, 1] < sent[10, 1]  # it fades with the sessions
+    assert (sent[:, [0, 2, 3]] == 0).all()
+
+
+@pytest.mark.requirement(REQ)
+def test_the_news_blend_moves_only_companies_with_headlines_and_changes_what_is_bought(tmp_path):
+    d = make_data(T=60, S=10)
+    d.scores[:] = 0.0
+    d.scores[:, 0:5] = np.linspace(0.3, 0.1, 5)  # S0 has the best price score
+    rows = [(f"S{j}", d.dates[t].isoformat() + "T08:00:00+00:00", -1.0 if j == 0 else 1.0) for t in range(0, 60, 3) for j in range(5)]
+    db = str(tmp_path / "n.db")
+    _news_db(db, rows)
+    sent, count = news_signal.sentiment(db, d.dates, d.symbols)
+    out = news_signal.blend(d.scores, sent, count)
+    assert np.array_equal(out[:, 5:], d.scores[:, 5:])  # no headlines: the price score is untouched
+    assert out[30, 0] < d.scores[30, 0] and out[30, 4] > d.scores[30, 4]  # bad news lowers the best price pick
+    d.news_scores = out
+    plain = R.run(R.Variant("us", "avanza-mini", 1_000_000.0, 30, 2), d)
+    news = R.run(R.Variant("us", "avanza-mini", 1_000_000.0, 30, 2, signal="news"), d)
+    assert 0 in plain["book"].held_at_end and 0 not in news["book"].held_at_end or plain["swaps"] != news["swaps"]
