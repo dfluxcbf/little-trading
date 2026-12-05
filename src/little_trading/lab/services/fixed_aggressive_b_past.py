@@ -2,7 +2,7 @@
 2025-01-01, on every company of the snapshot, to see what it would have earned had it started two years ago.
 
 Not a training or selection experiment: it fits nothing and changes no model. The scores are those of the models the live engine
-already trained and saved (`<data dir>/models/current.json`, `training.ModelSet`), read as they are: each day every company is
+already trained and saved (`<data dir>/models/current.json`, `lab.saved_models`), read as they are: each day every company is
 scored exactly as `engine.Trader.decide` scores it (skill-weighted vote of the price models; the news models need headlines the
 replay does not have, so they are left out) from bars up to that close. Those models were trained on data that includes 2025, so
 the replay is optimistic: it shows the rule's mechanics and costs, not an out-of-sample result.
@@ -31,14 +31,13 @@ import numpy as np
 from little_trading import broker as brokers, features as F
 from little_trading.horizons import spec_for
 from little_trading.jeff import features as jeff_features
-from little_trading.lab import fixed_aggressive as fa, forward_log
+from little_trading.lab import fixed_aggressive as fa, forward_log, saved_models
 from little_trading.lab.panel import Panel
 from little_trading.lab.service import catalog, settings
 from little_trading.lab.service.context import Skip
 from little_trading.lab.services import fixed_aggressive as book_mod
 from little_trading.lab.services.fixed_aggressive_view import view  # noqa: F401 - the tab's view
 from little_trading.models import Bar
-from little_trading.training import ModelSet
 
 SERVICE_ID = "fixed-aggressive-b-past"
 START = "2025-01-01"
@@ -62,10 +61,9 @@ def config(raw: dict) -> dict:
 class Scorer:
     """Scores every company on a panel session with a saved `ModelSet`, from bars up to that session, as `Trader.decide` does."""
 
-    def __init__(self, models: ModelSet, panel: Panel, spec=None):
+    def __init__(self, models, panel: Panel, spec=None):
         self.models, self.panel, self.spec = models, panel, spec or spec_for("week")
         self.active = {n: m for n, m in models.models.items() if m.group == "price" and m.weight > 0}
-        self.conviction = models.conviction if self.active else 0.0
         p = panel
         self.rows, self.bars = [], []
         for j in range(len(p.symbols)):
@@ -273,13 +271,13 @@ def execute(db, book: dict, panel: Panel, last: int) -> list[dict]:
     return done
 
 
-def run(ctx, models: ModelSet | None = None) -> None:
+def run(ctx, models=None) -> None:
     """`models` replaces the saved models, for tests."""
     t0 = time.time()
     cfg = config(ctx.config)
     if models is None:
         directory = cfg.get("models_dir") or str(ctx.lab_root.parent.parent)
-        models = ModelSet.load(directory)
+        models = saved_models.load(directory)
         if models is None:
             raise Skip(f"no trained models in {directory}/models: train them first")
     panel = Panel.from_db(str(ctx.snapshot_path), min_bars=cfg["min_bars"])

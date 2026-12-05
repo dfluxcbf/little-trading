@@ -42,12 +42,11 @@ def test_the_catalog_entry_has_no_fixed_list_no_schedule_and_the_projects_title(
 
 def saved_models(skill=0.02):
     from little_trading import features as F
-    from little_trading.learners import Logistic
-    from little_trading.training import ModelSet, TrainedModel
+    from little_trading.lab.saved_models import Logistic as SavedLogistic, Saved, SavedModels
     w = [0.0] * len(F.NAMES)
     w[F.NAMES.index("ret_20")] = 1.0
-    lg = Logistic(F.NAMES, w, 0.0, [0.0] * len(w), [0.05] * len(w))
-    return ModelSet({"price-logistic": TrainedModel("price-logistic", lg, 1.0, {"skill": skill, "base_rate": 0.5}, "price")}, "t")
+    lg = SavedLogistic({"weights": w, "bias": 0.0, "mean": [0.0] * len(w), "scale": [0.05] * len(w)})
+    return SavedModels({"price-logistic": Saved("price-logistic", lg, 1.0, {"skill": skill, "base_rate": 0.5}, "price")}, "t")
 
 
 @pytest.mark.requirement(REQ)
@@ -113,3 +112,22 @@ def test_a_plan_is_adapted_when_a_company_cannot_be_bought(snap):
     status, out = db.execute("SELECT status, outcome FROM book_plans").fetchone()
     assert status == "adapted" and any("S4 replaces S1" in n for n in json.loads(out)["notes"])
     assert book["cash"] >= 0.1 * 1_000_000 - 1  # the reserve survived the execution
+
+
+@pytest.mark.requirement(REQ)
+def test_the_saved_models_on_disk_predict_as_the_engine_models_do(tmp_path):
+    import json as _json
+    from little_trading import features as F
+    from little_trading.learners import Calibrated, Logistic, TechnicalRule
+    from little_trading.lab import saved_models
+    inner = Logistic(F.NAMES, [0.3] * len(F.NAMES), 0.1, [0.0] * len(F.NAMES), [0.1] * len(F.NAMES))
+    cal = Calibrated(inner, Logistic(["logit"], [0.8], -0.1))
+    (tmp_path / "models").mkdir()
+    (tmp_path / "models" / "current.json").write_text(_json.dumps({"trained_at": "t", "models": {
+        n: {"model": m.to_json(), "weight": 1.0, "metrics": {}, "group": "price", "details": {}}
+        for n, m in {"price-logistic": cal, "technical": TechnicalRule(), "pattern-knn": TechnicalRule()}.items()}}))
+    loaded = saved_models.load(str(tmp_path))
+    x = [0.1 * i for i in range(len(F.NAMES))]
+    assert loaded.models["price-logistic"].model.predict(x) == pytest.approx(cal.predict(x))
+    assert loaded.models["technical"].model.predict([0.2, -0.1, 0.3]) == pytest.approx(TechnicalRule().predict([0.2, -0.1, 0.3]))
+    assert saved_models.load(str(tmp_path / "none")) is None

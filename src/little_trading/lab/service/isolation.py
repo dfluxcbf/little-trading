@@ -11,8 +11,8 @@ import ast
 from pathlib import Path
 
 PACKAGE = "little_trading"
-# pure modules: data classes, lists of companies, indicator maths, the cost model, the restricted-issuer list
-ALLOWED = {"broker", "restricted", "features", "indicators", "horizons", "models", "universe", "lab"}
+# pure modules (`jeff` and `strategy`, the pure scoring rules, too, to evaluate the engine's saved models): data classes, lists of companies, indicator maths, the cost model, the restricted-issuer list
+ALLOWED = {"broker", "restricted", "features", "indicators", "horizons", "models", "universe", "lab", "jeff", "strategy"}
 
 
 def package_root() -> Path:
