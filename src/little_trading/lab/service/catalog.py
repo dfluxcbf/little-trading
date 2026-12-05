@@ -45,6 +45,12 @@ FIXED_AGGRESSIVE_SETTINGS = {
     "broker": {"type": "choice", "choices": list(BROKER_NAMES), "default": "avanza-mini", "label": "Broker cost model",
                "help": "Courtage and currency fee of every fill. Changing it starts a new book on the next run."},
 }
+# What the FixedAgressiveBPast tab lets the user change (REQ-000000051): the same book, no fixed list, no suggestions
+FIXED_AGGRESSIVE_B_PAST_SETTINGS = {
+    **{k: v for k, v in FIXED_AGGRESSIVE_SETTINGS.items() if k not in ("suggestions",)},
+    "refit_every": {"type": "int", "min": 1, "max": 250, "default": 21, "label": "Sessions between model fits",
+                    "help": "The trees are refitted this often on rows whose labels were known (momentum is never fitted)."},
+}
 
 
 def trees_params(data_dir: Path) -> dict:
@@ -646,6 +652,21 @@ def lab_phases(trees: dict) -> dict[str, dict]:
         "entry": "little_trading.lab.services.fixed_aggressive_backtest",
         "config": {"learner": "trees", "trees_params": trees, "seeds": [0, 1, 2], "accounts": [10000, 50000],
                    "planted_ics": [0.03, 0.1, 0.3], "min_bars": 300},
+        "env": "nn",
+        "schedule": {"kind": "none"},
+        "resources": {"threads": 4, "memory_mb": 3072, "timeout_s": 7200},
+    }
+    out["fixed-aggressive-b-past"] = {
+        "title": "FixedAgressiveBPast: the FixedAgressive daily swap replayed from 2025-01-01 on every company, from 10,000 SEK",
+        "hypothesis": "what the daily swap (sell the weakest holding, buy the best-scored company not held, no fixed list) "
+                      "would have earned net of fees had it started on 2025-01-01; it trains and selects nothing, so it "
+                      "passes or fails no gate",
+        "kind": "experiment",
+        "project": "FixedAgressiveBPast",
+        "entry": "little_trading.lab.services.fixed_aggressive_b_past",
+        "config": {**{k: v["default"] for k, v in FIXED_AGGRESSIVE_B_PAST_SETTINGS.items()}, "start": "2025-01-01",
+                   "trees_params": trees, "min_bars": 70},
+        "settings": FIXED_AGGRESSIVE_B_PAST_SETTINGS,
         "env": "nn",
         "schedule": {"kind": "none"},
         "resources": {"threads": 4, "memory_mb": 3072, "timeout_s": 7200},

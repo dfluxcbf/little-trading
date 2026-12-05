@@ -116,6 +116,10 @@ touch the live server. The lab manages **services**, one per alternative or impr
 - `fixed-aggressive-backtest` (card `docs/lab/cards/fixed-aggressive-backtest.md`): the same rule on the development window, 3, 4 or
   6 holdings, forced daily sale or swap only if better, against the champion layer through `lab/layers_b.run_family` (T1 rule on the
   real scores, `symbols` and `min_bars` in the config choose the panel). Rule in `lab/fixed_aggressive.py`.
+- `fixed-aggressive-b-past` (lab project FixedAgressiveBPast, REQ-000000051, card `docs/lab/cards/fixed-aggressive-b-past.md`): the
+  FixedAgressive swap replayed from 2025-01-01 with 10,000 SEK on every scored company (no fixed list), session by session with the
+  book code of `fixed-aggressive` (`fill`, `mark`, `mature`) and the same tab view; the trees are refitted every 21 sessions on rows
+  whose labels were known (setting `refit_every`), momentum is the alternative. Manual, no schedule; a run replaces the last replay.
 - First services: `snapshot` and `shadow-champion` (forward scores of the control models, the yardstick for every other
   scorer). The bake-off harness (`python -m little_trading.lab`) is unchanged.
 

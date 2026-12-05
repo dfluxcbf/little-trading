@@ -283,7 +283,7 @@ required: without it `serve` refuses, because real trading is not implemented ye
   the projects are the web app's only writes, accepted only with the page's own `X-Little-Trading` header and a
   matching Origin, so another site cannot start a run or change a setting. The first is FixedAgressive: a forward
   paper book that trades only the fixed list (4 holdings by default, the weakest sold at every open) while every
-  company is scored and outsiders that score higher are suggested as swaps. Each run uses the user's Claude Code usage, and the page says so
+  company is scored and outsiders that score higher are suggested as swaps. FixedAgressiveBPast replays that rule from 2025-01-01 on every company, to show what it would have earned two years ago; it trains and selects nothing. Each run uses the user's Claude Code usage, and the page says so
   before starting one.
 - **On the phone.** The web app is installable (a PWA, `pwa.py`): a manifest, a service worker and icons, so
   Android installs it from Chrome as an app. The service worker only keeps the page itself for opening while
