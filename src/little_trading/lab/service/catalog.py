@@ -678,4 +678,17 @@ def lab_phases(trees: dict) -> dict[str, dict]:
         "schedule": {"kind": "none"},
         "resources": {"threads": 4, "memory_mb": 3072, "timeout_s": 7200},
     }
+    out["rotation-grid"] = {
+        "title": "RotationGrid: force-swap rotation strategies (hold N companies, swap one every P days) over a 5-year replay",
+        "hypothesis": "which N, P, starting cash and broker make a forced one-company swap every P days earn the most net of fees "
+                      "(P up to 100 days; up to 400 as a benchmark), scored by the engine's saved models and never refitted; it "
+                      "trains and selects nothing and passes or fails no gate",
+        "kind": "experiment",
+        "project": "RotationGrid",
+        "entry": "little_trading.lab.services.rotation_grid",
+        "config": {"stockholm_path": None, "models_dir": None},
+        "env": "nn",
+        "schedule": {"kind": "none"},
+        "resources": {"threads": 2, "memory_mb": 3072, "timeout_s": 3600},
+    }
     return out

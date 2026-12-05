@@ -1,0 +1,102 @@
+"""Lab project RotationGrid (REQ-000000052): the rotation engine, the grid and the report."""
+from __future__ import annotations
+
+import json
+import re
+from datetime import date, timedelta
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from little_trading.lab import rotation as R, rotation_report
+from little_trading.lab.services import rotation_grid as G
+
+REQ = "REQ-000000052"
+
+
+def make_data(T=420, S=14, seed=1, fx=10.0, price=100.0):
+    rng = np.random.default_rng(seed)
+    dates = [date(2023, 1, 2) + timedelta(days=i) for i in range(T)]
+    close = price * np.exp(np.cumsum(rng.standard_normal((T, S)) * 0.01, axis=0))
+    scores = rng.standard_normal((T, S))
+    return R.Data("us", dates, [f"S{i}" for i in range(S)], close * 1.001, close, scores, np.full(T, fx), close[:, 0])
+
+
+@pytest.mark.requirement(REQ)
+def test_swaps_fall_on_the_first_session_on_or_after_each_calendar_period_and_count_closed_days():
+    dates = [date(2023, 1, 2) + timedelta(days=i) for i in range(100) if (date(2023, 1, 2) + timedelta(days=i)).weekday() < 5]
+    ev = R.event_sessions(dates, 7)
+    assert all(dates[i].weekday() < 5 for i in ev) and [dates[i] for i in ev][:3] == [date(2023, 1, 9), date(2023, 1, 16), date(2023, 1, 23)]
+    ev10 = R.event_sessions(dates, 10)  # day 10 is a Thursday-or-later session: the first on or after it
+    assert dates[ev10[0]] >= date(2023, 1, 12) and (dates[ev10[0]] - date(2023, 1, 12)).days <= 3
+    assert R.event_sessions(dates, 400) == []
+
+
+@pytest.mark.requirement(REQ)
+def test_a_book_holds_n_companies_swaps_one_per_period_and_keeps_the_reserve():
+    d = make_data()
+    v = R.Variant("us", "avanza-mini", 1_000_000.0, 30, 5)
+    res = R.run(v, d)
+    book = res["book"]
+    assert len(book.qty) == 5 and len(res["swaps"]) == len(R.event_sessions(d.dates, 30)) - res["skipped"]
+    assert res["equity"][0] == 1_000_000.0 and res["cash_share"][5:].min() >= 0.0
+    assert min(res["cash_share"][2:]) >= 0.05  # the 10 % reserve was never spent into (fees and prices move it a little)
+    assert all(sold != bought for _, sold, bought in res["swaps"])
+
+
+@pytest.mark.requirement(REQ)
+def test_a_decision_uses_only_scores_of_the_previous_close():
+    d = make_data()
+    v = R.Variant("us", "avanza-mini", 1_000_000.0, 14, 4)
+    base = R.run(v, d)["equity"]
+    t = 200
+    d2 = make_data()
+    d2.scores[t:] = np.random.default_rng(9).standard_normal(d2.scores[t:].shape)  # a different future of scores
+    other = R.run(v, d2)["equity"]
+    assert np.allclose(base[:t], other[:t])  # nothing before the changed scores moves
+    assert not np.allclose(base[t + 20:], other[t + 20:])
+
+
+@pytest.mark.requirement(REQ)
+def test_start_class_is_free_then_mini_and_adaptive_n_grows_with_the_equity_up_to_ten():
+    d = make_data(price=2.0, fx=1.0)  # cheap shares in SEK
+    free = R.run(R.Variant("se", "avanza-start-se", 30_000.0, 7, 4), d)
+    mini = R.run(R.Variant("se", "avanza-mini-se", 30_000.0, 7, 4), d)
+    assert free["fees"] < mini["fees"] and free["book"].mini is False
+    big = R.run(R.Variant("se", "avanza-start-se", 49_000.0, 7, 4), make_data(price=2.0, fx=1.0))
+    assert big["fees"] >= 0
+    assert R.n_target(R.Variant("us", "x", 10_000.0, 7, 0, 2500.0), 10_000.0) == 4
+    assert R.n_target(R.Variant("us", "x", 10_000.0, 7, 0, 2500.0), 1_000_000.0) == 10
+    assert R.n_target(R.Variant("us", "x", 10_000.0, 7, 0, 5000.0), 6_000.0) == 2
+    a = R.run(R.Variant("us", "avanza-mini", 200_000.0, 30, 0, 20_000.0), make_data())
+    assert 2 <= a["held"][5:].min() and a["held"].max() <= R.CEILING
+
+
+@pytest.mark.requirement(REQ)
+def test_a_swap_with_nothing_affordable_is_skipped_and_nothing_is_sold():
+    d = make_data(price=5000.0)  # 50,000 SEK a share: no budget buys one
+    res = R.run(R.Variant("us", "avanza-mini", 10_000.0, 14, 4), d)
+    assert res["orders"] == 0 and res["equity"][-1] == pytest.approx(10_000.0) and res["skipped"] >= 1
+
+
+@pytest.mark.requirement(REQ)
+def test_the_grid_covers_the_asked_ranges_and_the_report_is_one_self_contained_file(tmp_path):
+    g = G.grid()
+    assert len(g) == 6750 and {v.universe for v in g} == {"us", "se"}
+    assert min(v.cash for v in g) == 10_000 and max(v.cash for v in g) == 30_000
+    assert min(v.period for v in g) == 7 and max(v.period for v in g) == 400 and any(v.period == 100 for v in g)
+    assert {v.n for v in g} == {0, 4, 5, 6, 7, 8, 9, 10} and max(G.SLICES) > 0
+    assert {"avanza-mini", "avanza-start-se", "avanza-mini-se"} <= {v.broker for v in g}
+    data = {"us": make_data(), "se": make_data(seed=3)}
+    data["se"].name = "se"
+    ctx = SimpleNamespace(config={}, service_dir=tmp_path, log=lambda m: None, result=lambda **k: None)
+    small = G.grid(cash=(10_000,), periods=(7, 100), ns=(4,), slices=(3000,), brokers={"us": ("avanza-mini",), "se": ("avanza-start-se",)})
+    G.run(ctx, models=SimpleNamespace(models={"m": 1}), data=data, variants=small)
+    html = (tmp_path / "rotation_report.html").read_text()
+    payload = re.search(r'<script id="data" type="application/json">(.*?)</script>', html, re.S).group(1)
+    results = json.loads(payload.replace("<\\/", "</"))
+    assert len(results["variants"]) == len(small) == 8 and "__DATA__" not in html
+    assert {"SPY (SEK)", "Equal weight of the universe"} <= set(results["benchmarks"]["us"])
+    assert "<script src" not in html and "http://" not in html.replace("http://www.w3.org/2000/svg", "")
+    assert results["variants"][0]["metrics"]["fees"] >= 0 and len(results["variants"][0]["curve"]) == len(results["days"])

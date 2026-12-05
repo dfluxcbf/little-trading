@@ -122,6 +122,11 @@ touch the live server. The lab manages **services**, one per alternative or impr
   `lab/saved_models.py`; price models, as `Trader.decide`), never refitted. Each decision is a plan approved before any order exists
   (`approve`: reserve kept, budgets proportional to expected growth, cap per company, at least 2 holdings; table `book_plans`) and
   adapted at the open (`execute`: spares replace what cannot be bought, leftover cash by weight). The `prices_path` setting reads another price file (the Stockholm one written by `tools/fetch_stockholm_prices.py`) and broker `avanza-start-se` models Avanza's Start class (`broker.STOCKHOLM`, `order_broker`). Manual; a run replaces the last replay.
+- `rotation-grid` (lab project RotationGrid, REQ-000000052, card `docs/lab/cards/rotation-grid.md`): hold N companies and force-swap
+  one every P calendar days, over a grid of universe (US snapshot, or the Stockholm file), broker, starting cash, P and N (fixed or
+  adaptive), on a 5-year replay. `lab/rotation.py` is the database-free simulation (the same plan, reserve and adaptation as
+  `fixed-aggressive-b-past`), `lab/services/rotation_grid.py` scores once per session with the saved models and runs the grid, and
+  `lab/rotation_report.py` writes the self-contained interactive report (`rotation_report.html` beside `rotation_results.json`).
 - First services: `snapshot` and `shadow-champion` (forward scores of the control models, the yardstick for every other
   scorer). The bake-off harness (`python -m little_trading.lab`) is unchanged.
 

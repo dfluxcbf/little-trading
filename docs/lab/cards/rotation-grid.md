@@ -1,0 +1,20 @@
+# Card: rotation-grid
+
+Service `rotation-grid` (`src/little_trading/lab/services/rotation_grid.py`, engine `lab/rotation.py`, report `lab/rotation_report.py`).
+Lab project RotationGrid (REQ-000000052).
+
+Hypothesis: A forced swap of one company every P days, inside a book of N companies scored by the engine's saved models, has a
+  region of (N, P, broker, starting cash) where it earns net of fees, and that region is wider than a single lucky variant.
+Change: 6,750 variants: US (411 companies) and Stockholm (50) x their brokers x starting cash 10k to 30k SEK x P 7 to 400 calendar
+  days x N 4 to 10 or adaptive (2,000, 3,000 or 5,000 SEK a company, at most 10). Each swap sells the weakest-scored holding and buys the
+  best-scored company not held; 10 % of the equity stays in cash; a purchase is split by score; what the budget cannot buy is replaced.
+Family: decision layer
+Baseline: SPY in SEK and the equal-weight universe, bought on day one.
+Metric: net return, CAGR, drawdown, Sharpe, Sortino, Calmar, fees and 12 more, per variant, in the report.
+Pass rule: none. An exploration that trains and selects nothing; P above 100 days is a benchmark.
+Variants: 6750
+Window: 5 years to the newest snapshot session (not the holdout)
+Leak test: tests/unit/test_lab_rotation.py::test_a_decision_uses_only_scores_of_the_previous_close
+Notes: The saved models were trained on data that includes the replay and the universes are today's survivors, so every return is
+  optimistic; read rankings, not levels. Fees of Nordnet Mini and Interactive Brokers are assumptions. Each variant starts its swap
+  calendar on day one, so neighbouring P values differ by phase luck: average over starting phases before trusting a single P.

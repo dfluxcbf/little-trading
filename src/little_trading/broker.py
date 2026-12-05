@@ -87,10 +87,17 @@ BROKERS = {
     "nordnet-small": Broker("nordnet-small", 0.0015, 49.0, "SEK"),
     "nordnet-medium": Broker("nordnet-medium", 0.00089, 69.0, "SEK"),
 }
+# Interactive Brokers, US stocks: about 0.005 USD a share is under 0.01 % of a 50-100 USD share, and its currency fee is
+# 0.002 %; an assumption from one comparison site, so it is kept apart from the presets the live engine offers.
+STOCKHOLM_US = {"ibkr-us": Broker("ibkr-us", 0.0001, 1.0, "USD", fx_fee=0.00002)}
 # Avanza, Stockholm stocks, ISK (no currency conversion). Start: no courtage, up to START_ORDERS orders in 12 months and
 # below START_SAVINGS of savings, then the account moves to Mini (0.25 %, 1 SEK minimum, orders under 15,600 SEK).
 STOCKHOLM = {"avanza-start-se": Broker("avanza-start-se", 0.0, 0.0, "SEK", fx_fee=0.0),
-             "avanza-mini-se": Broker("avanza-mini-se", 0.0025, 1.0, "SEK", fx_fee=0.0)}  # not in BROKERS: no USD fills
+             "avanza-mini-se": Broker("avanza-mini-se", 0.0025, 1.0, "SEK", fx_fee=0.0),
+             "avanza-small-se": Broker("avanza-small-se", 0.0015, 39.0, "SEK", fx_fee=0.0),
+             # Not read from the brokers' own price lists (one comparison site; see the rotation report): assumptions
+             "nordnet-mini-se": Broker("nordnet-mini-se", 0.0025, 1.0, "SEK", fx_fee=0.0),
+             "ibkr-se": Broker("ibkr-se", 0.0005, 49.0, "SEK", fx_fee=0.0)}  # not in BROKERS: no USD fills
 START_ORDERS, START_SAVINGS = 500, 50_000.0
 USD = Broker("usd-flat-0.1%", 0.001, 0.0, "USD", fx_fee=0.0, currency="USD")
 DEFAULT = "avanza-mini"
@@ -102,6 +109,8 @@ def get(name: str | None) -> Broker:
         return USD
     if name in STOCKHOLM:
         return STOCKHOLM[name]
+    if name in STOCKHOLM_US:
+        return STOCKHOLM_US[name]
     try:
         return BROKERS[name]
     except KeyError:
