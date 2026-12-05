@@ -15,6 +15,6 @@ Pass rule: none. An exploration that trains and selects nothing; P above 100 day
 Variants: 6750
 Window: 5 years to the newest snapshot session (not the holdout)
 Leak test: tests/unit/test_lab_rotation.py::test_a_decision_uses_only_scores_of_the_previous_close
-Notes: The saved models were trained on data that includes the replay and the universes are today's survivors, so every return is
+Notes: The markets are never mixed (one market per view in the report). The saved models were trained on data that includes the replay and the universes are today's survivors, so every return is
   optimistic; read rankings, not levels. Fees of Nordnet Mini and Interactive Brokers are assumptions. Each variant starts its swap
   calendar on day one, so neighbouring P values differ by phase luck: average over starting phases before trusting a single P.

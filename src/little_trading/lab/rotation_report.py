@@ -134,7 +134,7 @@ const MET = [
 ];
 const MK = Object.fromEntries(MET.map(m => [m.k, m]));
 const DIM = {
- universe:{l:'Universe', g:v => v.universe === 'us' ? 'US' : 'Stockholm'},
+ universe:{l:'Market', g:v => v.universe === 'us' ? 'US' : 'Stockholm'},
  broker:{l:'Broker', g:v => v.broker}, cash:{l:'Starting cash', g:v => v.cash},
  period:{l:'P (days between swaps)', g:v => v.period}, n:{l:'N (companies)', g:v => v.n},
  mode:{l:'N mode', g:v => v.adaptive ? 'adaptive' : 'fixed'}, band:{l:'P region', g:v => v.within ? 'P ≤ ' + D.max_p_recommended : 'P > ' + D.max_p_recommended + ' (benchmark)'},
@@ -151,7 +151,8 @@ const hideTip = () => tip.style.display = 'none';
 const vlabel = v => `${DIM.universe.g(v)} · ${v.broker} · ${Math.round(v.cash / 1000)}k · P${v.period} · N${v.n}`;
 
 // ---- state ------------------------------------------------------------------------------------------------------
-const F = {universe: new Set(), broker: new Set(), cash: new Set(), period: new Set(), n: new Set()};   // empty = all
+const F = {universe: new Set([D.dimensions.universe.includes('us') ? 'US' : 'Stockholm']), broker: new Set(), cash: new Set(), period: new Set(), n: new Set()};   // empty = all, except the market: exactly one, the two markets are never mixed
+const market = () => [...F.universe][0];
 let SEL = [];                   // compared variant ids
 const byId = Object.fromEntries(V.map(v => [v.id, v]));
 const filt = () => V.filter(v => Object.keys(F).every(k => !F[k].size || F[k].has(DIM[k].g(v))));
@@ -175,13 +176,13 @@ const width = host => Math.max(360, host.clientWidth || 800);
 const sel = (id, opts, cur, on) => { const s = el('select', {id}); opts.forEach(([v, l]) => { const o = el('option', {value: v, text: l}); if (String(v) === String(cur)) o.selected = true; s.appendChild(o); }); s.onchange = () => on(s.value); return s; };
 const lab = (t, node) => el('label', {text: t + ' '}, [node]);
 const metOpts = () => MET.map(m => [m.k, m.l]);
-const dimOpts = (none) => [...(none ? [['none', 'none']] : []), ...Object.entries(DIM).map(([k, d]) => [k, d.l])];
+const dimOpts = (none) => [...(none ? [['none', 'none']] : []), ...Object.entries(DIM).filter(([k]) => k !== 'universe').map(([k, d]) => [k, d.l])];
 
 // ---- filters ----------------------------------------------------------------------------------------------------
 function renderFilters() {
   const box = $('#filters'); box.innerHTML = '';
-  Object.keys(F).forEach(k => { const g = el('div', {class: 'fg'}, [el('label', {text: DIM[k].l})]); dimVals(k).forEach(x => { const c = el('span', {class: 'chip' + (F[k].has(x) ? ' on' : ''), text: k === 'cash' ? (x / 1000) + 'k' : (k === 'period' ? x : x)}); c.onclick = () => { F[k].has(x) ? F[k].delete(x) : F[k].add(x); renderFilters(); redrawAll(); }; g.appendChild(c); }); box.appendChild(g); });
-  const r = el('div', {class: 'fg'}); r.appendChild(el('button', {class: 'b', text: 'Clear filters', onclick: () => { Object.values(F).forEach(s => s.clear()); renderFilters(); redrawAll(); }}));
+  Object.keys(F).forEach(k => { const g = el('div', {class: 'fg'}, [el('label', {text: DIM[k].l})]); const vals = k === 'broker' ? dimVals(k).filter(b => V.some(v => v.broker === b && DIM.universe.g(v) === market())) : dimVals(k); vals.forEach(x => { const c = el('span', {class: 'chip' + (F[k].has(x) ? ' on' : ''), text: k === 'cash' ? (x / 1000) + 'k' : x}); c.onclick = () => { if (k === 'universe') { if (F.universe.has(x)) return; F.universe = new Set([x]); F.broker.clear(); SEL = []; renderSelBadge(); } else { F[k].has(x) ? F[k].delete(x) : F[k].add(x); } renderFilters(); redrawAll(); }; g.appendChild(c); }); box.appendChild(g); });
+  const r = el('div', {class: 'fg'}); r.appendChild(el('button', {class: 'b', text: 'Clear filters', onclick: () => { Object.entries(F).forEach(([k, s]) => { if (k !== 'universe') s.clear(); }); renderFilters(); redrawAll(); }}));
   r.appendChild(el('button', {class: 'b', text: 'Only P ≤ ' + D.max_p_recommended, onclick: () => { F.period.clear(); dimVals('period').filter(p => p <= D.max_p_recommended).forEach(p => F.period.add(p)); renderFilters(); redrawAll(); }}));
   r.appendChild(el('span', {class: 'mute small', id: 'fcount'})); box.appendChild(r); $('#fcount').textContent = filt().length.toLocaleString() + ' of ' + V.length.toLocaleString() + ' variants';
 }
@@ -194,7 +195,7 @@ function openDetail(id) {
   d.appendChild(el('span', {class: 'x', text: '×', onclick: () => d.classList.remove('on')}));
   d.appendChild(el('h2', {text: vlabel(v)}));
   d.appendChild(el('div', {class: 'sub', text: `Broker ${v.broker} · ${v.adaptive ? 'adaptive N (' + v.slice + ' SEK per company, at most 10)' : v.n + ' companies'} · swap one company every ${v.period} days${v.within ? '' : ' (benchmark: beyond the ' + D.max_p_recommended + '-day limit)'}`}));
-  const b = el('div', {class: 'ctl'}); b.appendChild(el('button', {class: 'b', text: SEL.includes(id) ? 'Remove from comparison' : 'Add to comparison', onclick: () => { toggleSel(id); openDetail(id); }})); b.appendChild(el('button', {class: 'b', text: 'Show siblings in the explorer', onclick: () => { F.universe = new Set([DIM.universe.g(v)]); F.broker = new Set([v.broker]); F.cash = new Set([v.cash]); F.period.clear(); F.n.clear(); renderFilters(); d.classList.remove('on'); showTab('explorer'); }})); d.appendChild(b);
+  const b = el('div', {class: 'ctl'}); b.appendChild(el('button', {class: 'b', text: SEL.includes(id) ? 'Remove from comparison' : 'Add to comparison', onclick: () => { toggleSel(id); openDetail(id); }})); b.appendChild(el('button', {class: 'b', text: 'Show siblings in the explorer', onclick: () => { F.broker = new Set([v.broker]); F.cash = new Set([v.cash]); F.period.clear(); F.n.clear(); renderFilters(); d.classList.remove('on'); showTab('explorer'); }})); d.appendChild(b);
   const host = el('div'); d.appendChild(host); curveChart(host, [id], {h: 220, log: false, mode: 'growth', bench: true, compact: true});
   const rows = MET.map(x => `<tr><td class="l" title="${x.t}">${x.l}</td><td class="${cls(x.k, m[x.k])}">${fm(x.k, m[x.k])}</td><td class="mute small l">${x.t}</td></tr>`).join('');
   d.appendChild(el('table', {html: '<tbody>' + rows + `<tr><td class="l">Start class ended (Avanza Start)</td><td>${m.mini ? 'yes' : 'no'}</td><td></td></tr></tbody>`}));
@@ -245,9 +246,9 @@ function renderOverview() {
   const all = filt(), within = all.filter(v => v.period <= OV.pmax);
   const kp = el('div', {class: 'grid g4'});
   const kpi = (b, s) => el('div', {class: 'kpi'}, [el('b', {text: b}), el('span', {text: s})]);
-  kp.appendChild(kpi(V.length.toLocaleString(), 'variants simulated (' + Object.keys(D.universes).map(u => D.universes[u].companies + ' ' + (u === 'us' ? 'US' : 'Stockholm') + ' companies').join(', ') + ')'));
+  kp.appendChild(kpi(filt().length.toLocaleString() + ' / ' + V.length.toLocaleString(), 'variants in this view / simulated in all (' + D.universes[market() === 'US' ? 'us' : 'se'].companies + ' ' + market() + ' companies)'));
   kp.appendChild(kpi(D.window[0] + ' → ' + D.window[1], 'replay window (5 years)'));
-  Object.keys(D.universes).forEach(u => { const b = D.benchmarks[u]; kp.appendChild(kpi(fmt(b['SPY (SEK)'].metrics.return, 'pct') + ' / ' + fmt(b['Equal weight of the universe'].metrics.return, 'pct'), (u === 'us' ? 'US' : 'Stockholm') + ': SPY in SEK / equal-weight universe, total return')); });
+  const mu = market() === 'US' ? 'us' : 'se', bm = D.benchmarks[mu]; kp.appendChild(kpi(market(), 'market shown (switch it in the filter bar; the markets are never mixed)')); kp.appendChild(kpi(fmt(bm['SPY (SEK)'].metrics.return, 'pct') + ' / ' + fmt(bm['Equal weight of the universe'].metrics.return, 'pct'), 'SPY in SEK / equal-weight ' + market() + ' universe, total return'));
   root.appendChild(kp);
   const card = el('div', {class: 'card'}); root.appendChild(card);
   card.appendChild(el('h2', {text: 'Optimal force-swap strategy finder'}));
@@ -262,20 +263,20 @@ function renderOverview() {
   const per = el('div', {class: 'grid g2'}); card.appendChild(el('h3', {text: 'Best configuration per universe and per broker'})); card.appendChild(per);
   const best = (pred, title) => { const x = cf.filter(pred)[0]; return x ? [title, x] : null; };
   const rows = [];
-  Object.keys(D.universes).forEach(u => rows.push(best(c => c.universe === u, (u === 'us' ? 'US' : 'Stockholm') + ' best')));
-  D.dimensions.broker.forEach(b => rows.push(best(c => c.broker === b, b)));
+  rows.push(best(c => true, market() + ' best'));
+  D.dimensions.broker.filter(b => cf.some(c => c.broker === b)).forEach(b => rows.push(best(c => c.broker === b, b)));
   const bt = el('table'); bt.innerHTML = '<thead><tr><th class="l">Scope</th><th>N</th><th>P</th><th>' + OV.obj + '</th><th>Mean return</th><th>Mean fees/cash</th></tr></thead>'; const bb = el('tbody'); rows.filter(Boolean).forEach(([t, c]) => bb.appendChild(el('tr', {html: `<td class="l">${t}</td><td>${c.n}</td><td>${c.period}</td><td>${fm(OV.obj, c.score)}</td><td class="${cls('return', c.ret)}">${fmt(c.ret, 'pct')}</td><td>${fmt(c.fees, 'pct')}</td>`}))); bt.appendChild(bb); card.appendChild(bt);
   const beyond = configs(all.filter(v => v.period > OV.pmax)).map(c => ({...c, score: aggr(c.vs, OV.obj, OV.agg)})).filter(c => Number.isFinite(c.score)).sort((a, b) => b.score - a.score)[0];
   if (cf[0] && beyond) card.appendChild(el('p', {class: 'small', html: `<b>What the P limit costs or saves:</b> the best configuration up to ${OV.pmax} days scores ${fm(OV.obj, cf[0].score)} (${cf[0].universe}, ${cf[0].broker}, N${cf[0].n}, P${cf[0].period}); the best beyond the limit (benchmark) scores ${fm(OV.obj, beyond.score)} (${beyond.universe}, ${beyond.broker}, N${beyond.n}, P${beyond.period}).`}));
   const grid = el('div', {class: 'grid g2'}); root.appendChild(grid);
   const c1 = el('div', {class: 'card'}, [el('h2', {text: 'Which factor matters most?'}), el('div', {class: 'sub small', text: 'Share of the variance of the chosen metric explained by each setting (eta squared on the filtered variants). It shows where to refine first, not why.'})]); const fh = el('div'); c1.appendChild(fh);
   const mctl = el('div', {class: 'ctl'}); mctl.appendChild(lab('Metric', sel('fm', metOpts(), OV.fmet || 'sharpe', v => { OV.fmet = v; renderOverview(); }))); c1.insertBefore(mctl, fh); grid.appendChild(c1);
-  const c2 = el('div', {class: 'card'}, [el('h2', {text: 'Best Sharpe by P, per universe'}), el('div', {class: 'sub small', text: 'Highest value over all other settings. Grey area: beyond the ' + D.max_p_recommended + '-day limit, a benchmark.'})]); const th = el('div'); c2.appendChild(th); grid.appendChild(c2);
-  requestAnimationFrame(() => { factorBars(fh, all, OV.fmet || 'sharpe'); trendChart(th, all, {x: 'period', y: 'sharpe', series: 'universe', agg: 'max', band: false, h: 300}); });
+  const c2 = el('div', {class: 'card'}, [el('h2', {text: 'Best Sharpe by P, per broker'}), el('div', {class: 'sub small', text: 'Highest value over all other settings. Grey area: beyond the ' + D.max_p_recommended + '-day limit, a benchmark.'})]); const th = el('div'); c2.appendChild(th); grid.appendChild(c2);
+  requestAnimationFrame(() => { factorBars(fh, all, OV.fmet || 'sharpe'); trendChart(th, all, {x: 'period', y: 'sharpe', series: 'broker', agg: 'max', band: false, h: 300}); });
 }
 function eta2(data, dim, k) { const ys = data.map(v => val(v, k)).filter(Number.isFinite), mu = mean(ys), tot = sum(ys.map(y => (y - mu) ** 2)) || 1; const g = new Map(); data.forEach(v => { const y = val(v, k); if (!Number.isFinite(y)) return; const key = DIM[dim].g(v); if (!g.has(key)) g.set(key, []); g.get(key).push(y); }); return sum([...g.values()].map(a => a.length * (mean(a) - mu) ** 2)) / tot; }
 function factorBars(host, data, k) {
-  const dims = ['universe', 'broker', 'cash', 'period', 'n', 'mode'], vals = dims.map(d => [d, eta2(data, d, k)]).sort((a, b) => b[1] - a[1]), w = width(host), c = chart(host, w, 220, {l: 150, r: 50, t: 6, b: 18}), mx = Math.max(0.01, vals[0][1]);
+  const dims = ['broker', 'cash', 'period', 'n', 'mode'], vals = dims.map(d => [d, eta2(data, d, k)]).sort((a, b) => b[1] - a[1]), w = width(host), c = chart(host, w, 220, {l: 150, r: 50, t: 6, b: 18}), mx = Math.max(0.01, vals[0][1]);
   vals.forEach(([d, e], i) => { const y = c.m.t + i * 32 + 4, bw = e / mx * c.iw * .9; sv('text', {x: c.m.l - 6, y: y + 15, 'text-anchor': 'end', text: DIM[d].l}, c.s); const r = sv('rect', {x: c.m.l, y, width: Math.max(1, bw), height: 22, fill: COLORS[i % COLORS.length], rx: 3}, c.s); sv('text', {x: c.m.l + bw + 4, y: y + 15, text: (e * 100).toFixed(1) + '%'}, c.s); r.onmousemove = ev => showTip(ev, `${DIM[d].l}: explains ${(e * 100).toFixed(1)}% of the variance of ${MK[k].l}`); r.onmouseleave = hideTip; });
 }
 
@@ -424,7 +425,7 @@ function renderMethod() {
 <li>Decisions use the scores of the previous close; trades fill at the session's open through the broker's cost model, in whole shares.</li>
 <li>Each purchase is a plan: 10 % of the equity is never spent, a company gets a share of the spendable cash proportional to its score (at most 40 % of the equity), a company whose share the budget cannot buy is replaced by the next candidate, and a swap with nothing affordable to buy is skipped (nothing is sold).</li>
 <li>Adaptive N grows or shrinks as the equity moves; when it shrinks the weakest extras are sold, when it grows the swap also buys the extra companies.</li></ul>
-<h3>The grid</h3><ul><li>Universes: ${Object.entries(D.universes).map(([u, x]) => (u === 'us' ? 'US' : 'Stockholm') + ' (' + x.companies + ' companies)').join(', ')}; each has its own brokers.</li>
+<h3>The grid</h3><ul><li>Markets: ${Object.entries(D.universes).map(([u, x]) => (u === 'us' ? 'US' : 'Stockholm') + ' (' + x.companies + ' companies)').join(', ')}. <b>They are kept separate</b>: each has its own brokers and cost models, every view shows one market at a time, and no variant holds companies of both.</li>
 <li>Starting cash: ${D.dimensions.cash.map(x => x / 1000 + 'k').join(', ')} SEK. P: ${D.dimensions.period.join(', ')} days. N: ${D.dimensions.n.join(', ')}.</li>
 <li>Window: ${D.window[0]} to ${D.window[1]} (5 years). Benchmarks: SPY converted to SEK and the equal-weight buy-and-hold universe.</li></ul>
 <h3>Scores</h3><ul><li>Every company is scored each session by the models the live engine already trained (${D.models.join(', ')}): a skill-weighted vote of the price models, as the engine computes it, from bars up to that close. Nothing is refitted.</li></ul>
