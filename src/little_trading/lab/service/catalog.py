@@ -691,4 +691,18 @@ def lab_phases(trees: dict) -> dict[str, dict]:
         "schedule": {"kind": "none"},
         "resources": {"threads": 2, "memory_mb": 3072, "timeout_s": 3600},
     }
+    out["rotation-switches"] = {
+        "title": "RotationSwitches: every permutation of the rotation's improvement switches, compared on the same base variants",
+        "hypothesis": "which of the researched improvements (start-phase averaging, rebalance band, weight shrink, skipping hot "
+                      "stocks, volatility cash scaling, a buy/hold margin, news signals) help the force-swap rotation net of fees, "
+                      "alone and together; scored by the engine's saved models and never refitted; it trains and selects nothing "
+                      "and passes or fails no gate",
+        "kind": "experiment",
+        "project": "RotationSwitches",
+        "entry": "little_trading.lab.services.rotation_switches",
+        "config": {"stockholm_path": None, "models_dir": None, "workers": None},
+        "env": "nn",
+        "schedule": {"kind": "none"},
+        "resources": {"threads": 8, "memory_mb": 8192, "timeout_s": 7200},
+    }
     return out

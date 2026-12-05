@@ -64,12 +64,14 @@ def window(panel: Panel, models, years: int, name: str, news_db: str | None = No
         rows.append(row)
     sl = slice(i0, None)
     scores = np.array(rows)
-    blended = None
+    blended = fin = None
     if news_db:
         sent, count = news_signal.sentiment(news_db, panel.dates, list(panel.symbols))
         blended = news_signal.blend(scores, sent[sl], count[sl])
+        sent_f, count_f = news_signal.sentiment(news_db, panel.dates, list(panel.symbols), "finance")
+        fin = news_signal.blend(scores, sent_f[sl], count_f[sl])
     return R.Data(name, panel.dates[sl], list(panel.symbols), panel.open[sl].copy(), panel.close[sl].copy(), scores,
-                  np.asarray(panel.usdsek[sl], float), np.asarray(panel.market_close[sl], float), blended)
+                  np.asarray(panel.usdsek[sl], float), np.asarray(panel.market_close[sl], float), blended, fin)
 
 
 def benchmarks(data: R.Data) -> dict:

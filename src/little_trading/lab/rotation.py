@@ -24,6 +24,7 @@ RESERVE, MAX_POSITION, SPARES = 0.10, 0.40, 15
 TAX = 0.30  # on a positive profit, as asked (an ISK actually pays a yearly levy on its value instead)
 REBALANCE_BAND = 0.25  # a kept company is trimmed only when it is this far above its target share ...
 REDISTRIBUTE = True  # False: the whole cash of a sale goes to the new company, as before the balanced rule
+VOL_RESERVE, DERISK_BAND = 0.40, 0.10  # vol_scale: up to 40 points more cash; trim only when 10 % over the wanted cash
 WORTH = 20.0  # ... and any extra order is placed only when its fee is under 1/WORTH of what it moves
 TRADING_DAYS = 252
 
@@ -36,7 +37,13 @@ class Variant:
     period: int  # days between swaps
     n: int = 4  # companies held; 0 = adaptive
     slice: float = 0.0  # SEK per company when adaptive
-    signal: str = "price"  # "news": the price score plus what the headlines said (lab/news_signal.py)
+    signal: str = "price"  # "news" / "fin": the price score plus what the headlines said (lab/news_signal.py)
+    tranches: int = 1  # K staggered start phases averaged (rebalance timing luck); 1 = a single phase
+    band: float = REBALANCE_BAND  # a kept company is trimmed only this far above its target share
+    shrink: float = 0.0  # weights pulled this far toward equal weight (0 = score-proportional, 1 = equal)
+    skip_hot: bool = False  # do not buy a company whose last 5 sessions are in the market's top decile (short-term reversal)
+    vol_scale: bool = False  # keep more cash, and trim, when the market's volatility is above its usual level
+    margin: float = 0.0  # swap only when the candidate's score beats the sold one's by this many score spreads
 
     @property
     def n_label(self) -> str:
@@ -44,7 +51,16 @@ class Variant:
 
     @property
     def key(self) -> str:
-        return f"{self.universe}|{self.broker}|{int(self.cash)}|P{self.period}|N{self.n_label}" + ("|news" if self.signal == "news" else "")
+        base = f"{self.universe}|{self.broker}|{int(self.cash)}|P{self.period}|N{self.n_label}"
+        extra = [("" if self.signal == "price" else self.signal), (f"T{self.tranches}" if self.tranches != 1 else ""),
+                 (f"b{self.band:g}" if self.band != REBALANCE_BAND else ""), (f"s{self.shrink:g}" if self.shrink else ""),
+                 ("hot" if self.skip_hot else ""), ("vol" if self.vol_scale else ""), (f"m{self.margin:g}" if self.margin else "")]
+        return "|".join([base] + [x for x in extra if x])
+
+    @property
+    def switches(self) -> dict:
+        return {"signal": self.signal, "tranches": self.tranches, "band": self.band, "shrink": self.shrink,
+                "skip_hot": self.skip_hot, "vol_scale": self.vol_scale, "margin": self.margin}
 
 
 @dataclass
@@ -59,6 +75,7 @@ class Data:
     fx: np.ndarray
     spy: np.ndarray  # SPY close in USD, to compare in SEK
     news_scores: np.ndarray | None = None  # the scores with the news blended in, where there are headlines
+    fin_scores: np.ndarray | None = None  # the same with a finance word list instead of the stored generic one
 
     def __post_init__(self):
         c = self.close.copy()
@@ -66,10 +83,26 @@ class Data:
             m = np.isnan(c[t])
             c[t, m] = c[t - 1, m]
         self.ffill = np.nan_to_num(c)
+        T, S = c.shape
+        ok = c > 0
+        self.ret5 = np.full((T, S), np.nan)  # return of the last 5 sessions, known at each close
+        self.ret5[5:] = np.where(ok[5:] & ok[:-5], c[5:] / np.where(ok[:-5], c[:-5], 1.0) - 1.0, np.nan)
+        with np.errstate(all="ignore"):
+            self.hot = np.array([np.nanpercentile(r, 90) if np.isfinite(r).sum() >= 10 else np.inf for r in self.ret5])
+            m = np.asarray(self.spy, float)
+            r1 = np.full(T, np.nan)
+            r1[1:] = m[1:] / m[:-1] - 1.0
+            vol = np.full(T, np.nan)
+            for t in range(20, T):
+                w = r1[t - 19:t + 1]
+                vol[t] = np.nanstd(w) * np.sqrt(TRADING_DAYS) if np.isfinite(w).sum() >= 15 else np.nan
+            self.mkt_vol = vol
+            self.mkt_vol_med = np.array([np.nanmedian(vol[20:t + 1]) if t >= 25 else np.nan for t in range(T)])
 
 
-def weights_for(scores: list[float]) -> list[float]:
-    """Shares of the cash to spend, proportional to the expected growth; at least half an equal share each."""
+def weights_for(scores: list[float], shrink: float = 0.0) -> list[float]:
+    """Shares of the cash to spend, proportional to the expected growth; at least half an equal share each, and pulled
+    `shrink` of the way toward equal weight."""
     n = len(scores)
     if n == 0:
         return []
@@ -78,14 +111,14 @@ def weights_for(scores: list[float]) -> list[float]:
     share = [p / total for p in pos] if total > 0 else [1.0 / n] * n
     share = [max(s, 0.5 / n) for s in share]
     z = sum(share)
-    return [s / z for s in share]
+    return [(1.0 - shrink) * s / z + shrink / n for s in share]
 
 
-def event_sessions(dates: list[date], period: int) -> list[int]:
+def event_sessions(dates: list[date], period: int, offset: int = 0) -> list[int]:
     """Session indexes of the swaps: the first session on or after start + k * period days, each once, after the first."""
     out, last, k = [], 0, 1
     while True:
-        target = dates[0] + timedelta(days=period * k)
+        target = dates[0] + timedelta(days=offset + period * k)
         if target > dates[-1]:
             return out
         i = next((i for i in range(last + 1, len(dates)) if dates[i] >= target), None)
@@ -98,7 +131,8 @@ def event_sessions(dates: list[date], period: int) -> list[int]:
 class _Book:
     def __init__(self, v: Variant, data: Data):
         self.v, self.d = v, data
-        self.scores = data.news_scores if v.signal == "news" and data.news_scores is not None else data.scores
+        by = {"news": data.news_scores, "fin": data.fin_scores}
+        self.scores = by.get(v.signal) if by.get(v.signal) is not None else data.scores
         self.cash = float(v.cash)
         self.qty: dict[int, int] = {}
         self.cost: dict[int, float] = {}
@@ -180,13 +214,14 @@ class _Book:
         row, fx = self.scores[t - 1], float(self.d.fx[t])
         kept = [j for j in self.qty if j not in sells and self.price(t, j) is not None]
         order = [int(j) for j in np.argsort(-np.where(np.isfinite(row), row, -np.inf), kind="stable")
-                 if np.isfinite(row[j]) and int(j) not in self.qty and int(j) not in sells][:slots + SPARES]
+                 if np.isfinite(row[j]) and int(j) not in self.qty and int(j) not in sells
+                 and not (self.v.skip_hot and self.d.ret5[t - 1, j] > self.d.hot[t - 1])][:slots + SPARES]
         order = [j for j in order if self.price(t, j) is not None]
         chosen, pool = order[:slots], order[slots:]
         sc = lambda j: float(row[j]) if np.isfinite(row[j]) else 0.0  # noqa: E731
         while chosen:
             members = (kept if REDISTRIBUTE else []) + chosen
-            w = weights_for([sc(j) for j in members])
+            w = weights_for([sc(j) for j in members], self.v.shrink)
             target = {j: min(wi * (invest if REDISTRIBUTE else spendable), MAX_POSITION * equity) for j, wi in zip(members, w)}
             value = {j: self.qty[j] * self.price(t, j) * fx for j in kept}
             kept_in = kept if REDISTRIBUTE else []
@@ -194,7 +229,7 @@ class _Book:
             trims, pot = [], spendable
             need = sum(gap.values()) - pot
             if need > 0:  # not enough cash: trim the companies far above their target, if it is worth the fee
-                over = sorted(((value[j] - target[j], j) for j in kept_in if value[j] - target[j] > REBALANCE_BAND * target[j]),
+                over = sorted(((value[j] - target[j], j) for j in kept_in if value[j] - target[j] > self.v.band * target[j]),
                               reverse=True)
                 for excess, j in over:
                     if need <= 0:
@@ -231,10 +266,23 @@ def n_target(v: Variant, equity: float) -> int:
 
 
 def run(v: Variant, data: Data) -> dict:
-    """Simulates one variant. Returns the daily equity (SEK) and the book's counters."""
+    """Simulates one variant: one start phase, or the average of `tranches` staggered phases (each runs the whole cash, and
+    their equity, fees and orders are averaged: the result no longer depends on which day the first swap happened to fall)."""
+    if v.tranches <= 1:
+        return _run_one(v, data, 0.0)
+    runs = [_run_one(v, data, k / v.tranches) for k in range(v.tranches)]
+    out = dict(runs[0])
+    for key in ("equity", "held", "cash_share"):
+        out[key] = np.mean([r[key] for r in runs], axis=0)
+    for key in ("fees", "orders", "skipped", "adapted", "eff_n"):
+        out[key] = float(np.mean([r[key] for r in runs]))
+    return out
+
+
+def _run_one(v: Variant, data: Data, phase: float) -> dict:
     T = len(data.dates)
     book = _Book(v, data)
-    events = event_sessions(data.dates, v.period)
+    events = event_sessions(data.dates, v.period, int(round(v.period * phase)))
     start = 1  # the first session decides on the scores of session 0 and buys at session 1's open
     eq = np.zeros(T)
     trades: list[int] = [start] + events
@@ -244,6 +292,21 @@ def run(v: Variant, data: Data) -> dict:
         equity = book.equity(t, at_open=True)
         bk = book.broker(t, 2, equity)
         target = n_target(v, equity)
+        r_share, derisked = RESERVE, False
+        if v.vol_scale and not first:  # a stressed market (volatility above its usual level): more cash, trim what is over
+            mv, md = data.mkt_vol[t - 1], data.mkt_vol_med[t - 1]
+            if np.isfinite(mv) and np.isfinite(md) and md > 0:
+                r_share = RESERVE + VOL_RESERVE * min(1.0, max(0.0, mv / md - 1.0))
+            invested = equity - book.cash
+            want = (1.0 - r_share) * equity
+            if invested > want * (1.0 + DERISK_BAND):
+                f = 1.0 - want / invested
+                fx0 = float(data.fx[t])
+                for j in list(book.qty):
+                    p = book.price(t, j)
+                    q = int(f * book.qty[j])
+                    if p is not None and q >= 1 and bk.sell(q, p, fx0)["fee"] * WORTH <= q * p * fx0:
+                        derisked = book.sell(t, j, bk, q) or derisked
         sells: list[int] = []
         slots = target
         if not first:
@@ -255,13 +318,25 @@ def run(v: Variant, data: Data) -> dict:
             slots = 0 if extra else target - len(book.qty) + 1
             if not sells:
                 book.skipped += 1
+                if derisked:
+                    states.append((t, book.cash, dict(book.qty)))
                 return
+            if v.margin > 0 and not extra and np.isfinite(row).sum() > 5:
+                cand = [row[j] for j in range(len(row)) if np.isfinite(row[j]) and j not in book.qty and book.price(t, j) is not None]
+                worst = row[sells[0]] if np.isfinite(row[sells[0]]) else -np.inf
+                if not cand or max(cand) - worst < v.margin * float(np.nanstd(row)):
+                    book.skipped += 1  # the candidate is not clearly better than what is held: keep the holding
+                    if derisked:
+                        states.append((t, book.cash, dict(book.qty)))
+                    return
         est = sum(bk.sell(book.qty[j], book.price(t, j), float(data.fx[t]))["cash"] for j in sells)
-        reserve = RESERVE * equity
+        reserve = r_share * equity
         spendable = max(0.0, book.cash + est - reserve)
         plan = book.plan(t, slots, spendable, equity - reserve, equity, bk, sells) if slots else ([], [])
         if slots and plan is None:
             book.skipped += 1  # nothing affordable to buy: nothing is sold either
+            if derisked:
+                states.append((t, book.cash, dict(book.qty)))
             return
         trims, buys = plan
         for j in sells:
@@ -303,7 +378,13 @@ def run(v: Variant, data: Data) -> dict:
             book.sum_sell += book.qty[j] * p * fx
         del book.qty[j]
     eq[last] = book.cash
-    return {"equity": eq, "fees": book.fees, "orders": len(book.fills), "swaps": book.swaps, "skipped": book.skipped,
+    ws = []
+    for t0, cash, qty in states[1:]:
+        if qty:
+            val = np.array([q * data.ffill[t0, j] for j, q in qty.items()])
+            if val.sum() > 0:
+                ws.append(1.0 / float(((val / val.sum()) ** 2).sum()))
+    return {"eff_n": float(np.mean(ws)) if ws else 0.0, "equity": eq, "fees": book.fees, "orders": len(book.fills), "swaps": book.swaps, "skipped": book.skipped,
             "adapted": book.adapted, "states": states, "held": held_days, "cash_share": cash_share, "book": book}
 
 
@@ -345,12 +426,16 @@ def metrics(res: dict, data: Data, v: Variant) -> dict:
     down = r[r < 0]
     sortino = float(np.mean(r) / np.std(down) * np.sqrt(TRADING_DAYS)) if len(down) > 1 and np.std(down) > 0 else 0.0
     avg_eq = float(np.mean(eq[1:])) if T > 1 else float(v.cash)
+    sd = float(np.std(r)) if len(r) > 1 else 0.0
+    z = (r - np.mean(r)) / sd if sd > 0 else np.zeros_like(r)
     profit_sek = final - v.cash  # = sell - buy - fees: the strategy ends fully sold, so nothing is left unrealised
     tax = TAX * max(0.0, profit_sek)
     gross = profit_sek + res["fees"]
     blocks_best, blocks_worst = max(blocks), min(blocks)
     return {
         "final": final, "return": profit_sek / v.cash, "profit_after_tax": (profit_sek - tax) / v.cash, "tax": tax,
+        "eff_n": res.get("eff_n", 0.0), "skew": float(np.mean(z ** 3)) if sd > 0 else 0.0,
+        "kurt": float(np.mean(z ** 4)) if sd > 0 else 3.0, "n_days": int(len(r)),
         "fee_share": res["fees"] / gross if gross > 0 else None, "avg_equity": avg_eq, "cagr": cagr, "mdd": mdd, "vol": vol,
         "sharpe": float(np.mean(r) / np.std(r) * np.sqrt(TRADING_DAYS)) if len(r) > 1 and np.std(r) > 0 else 0.0,
         "sortino": sortino, "calmar": float(cagr / abs(mdd)) if mdd < -1e-9 else 0.0,

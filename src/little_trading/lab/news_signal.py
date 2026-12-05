@@ -9,6 +9,7 @@ news and 0 for the rest, so a company without headlines is judged by its price a
 """
 from __future__ import annotations
 
+import re
 import sqlite3
 from datetime import date, timedelta
 
@@ -19,8 +20,30 @@ SHRINK = 2.0  # headlines of prior weight at sentiment 0
 WEIGHT = 0.5  # of the price scores' own spread
 
 
-def sentiment(db_path: str, dates: list[date], symbols: list[str]):
-    """(T,S) sentiment known at each session's close, and (T,S) how many (decayed) headlines stand behind it."""
+# A compact, hand-written list of words that mean good or bad news for a company's shares in a headline (earnings, guidance,
+# ratings, legal and product events). It is not the Loughran-McDonald dictionary (a download with its own licence); it is the
+# untrained finance-specific alternative to the stored generic word score.
+FIN_POS = frozenset("""beat beats beating raises raised raise upgrade upgraded upgrades outperform outperforms surge surges soars
+soar jumps rallies record growth profit profits profitable approval approved approves wins win won contract partnership
+expands expansion buyback dividend boosts boost strong stronger strongest breakthrough accelerates tops exceeds exceeded
+bullish rebound recovery""".split())
+FIN_NEG = frozenset("""miss misses missed cuts cut lowers lowered downgrade downgraded downgrades underperform plunge plunges
+falls fall drops slump slumps tumbles sinks lawsuit sues sued probe investigation recall recalls fraud bankruptcy layoffs
+layoff warns warning weak weaker weakest loss losses delay delays halted halts fine fined penalty default bearish decline
+declines slows slowdown""".split())
+_WORD = re.compile(r"[a-z']+")
+
+
+def finance_score(title: str) -> float:
+    """(good words - bad words) / (good + bad), 0 for a title with none: in [-1, 1]."""
+    w = _WORD.findall((title or "").lower())
+    pos, neg = sum(x in FIN_POS for x in w), sum(x in FIN_NEG for x in w)
+    return (pos - neg) / (pos + neg) if pos + neg else 0.0
+
+
+def sentiment(db_path: str, dates: list[date], symbols: list[str], scorer: str = "lexicon"):
+    """(T,S) sentiment known at each session's close, and (T,S) how many (decayed) headlines stand behind it. `scorer`:
+    "lexicon" the stored generic word score, "finance" the finance word list above, read from the title."""
     idx = {s: i for i, s in enumerate(symbols)}
     di = {d: i for i, d in enumerate(dates)}
     T, S = len(dates), len(symbols)
@@ -28,7 +51,8 @@ def sentiment(db_path: str, dates: list[date], symbols: list[str]):
     con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     try:
         has = con.execute("SELECT 1 FROM sqlite_master WHERE name='news'").fetchone()
-        rows = con.execute("SELECT symbol, published, lexicon FROM news").fetchall() if has else []
+        col = "title" if scorer == "finance" else "lexicon"
+        rows = con.execute(f"SELECT symbol, published, {col} FROM news").fetchall() if has else []
     finally:
         con.close()
     for sym, pub, lexicon in rows:
@@ -38,7 +62,7 @@ def sentiment(db_path: str, dates: list[date], symbols: list[str]):
         t = next((di[x] for x in (d + timedelta(days=k) for k in range(5)) if x in di), None)
         if t is None:
             continue
-        lex[t, idx[sym]] += float(lexicon or 0.0)
+        lex[t, idx[sym]] += finance_score(lexicon) if scorer == "finance" else float(lexicon or 0.0)
         cnt[t, idx[sym]] += 1
     decay = 0.5 ** (1.0 / HALF_LIFE)
     s, n = np.zeros((T, S)), np.zeros((T, S))
