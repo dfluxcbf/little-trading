@@ -301,7 +301,7 @@ def run(v: Variant, data: Data) -> dict:
         del book.qty[j]
     eq[last] = book.cash
     return {"equity": eq, "fees": book.fees, "orders": len(book.fills), "swaps": book.swaps, "skipped": book.skipped,
-            "adapted": book.adapted, "held": held_days, "cash_share": cash_share, "book": book}
+            "adapted": book.adapted, "states": states, "held": held_days, "cash_share": cash_share, "book": book}
 
 
 def metrics(res: dict, data: Data, v: Variant) -> dict:
