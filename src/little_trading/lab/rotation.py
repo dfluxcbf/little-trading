@@ -23,6 +23,7 @@ CEILING = 10
 RESERVE, MAX_POSITION, SPARES = 0.10, 0.40, 15
 TAX = 0.30  # on a positive profit, as asked (an ISK actually pays a yearly levy on its value instead)
 REBALANCE_BAND = 0.25  # a kept company is trimmed only when it is this far above its target share ...
+REDISTRIBUTE = True  # False: the whole cash of a sale goes to the new company, as before the balanced rule
 WORTH = 20.0  # ... and any extra order is placed only when its fee is under 1/WORTH of what it moves
 TRADING_DAYS = 252
 
@@ -181,15 +182,16 @@ class _Book:
         chosen, pool = order[:slots], order[slots:]
         sc = lambda j: float(row[j]) if np.isfinite(row[j]) else 0.0  # noqa: E731
         while chosen:
-            members = kept + chosen
+            members = (kept if REDISTRIBUTE else []) + chosen
             w = weights_for([sc(j) for j in members])
-            target = {j: min(wi * invest, MAX_POSITION * equity) for j, wi in zip(members, w)}
+            target = {j: min(wi * (invest if REDISTRIBUTE else spendable), MAX_POSITION * equity) for j, wi in zip(members, w)}
             value = {j: self.qty[j] * self.price(t, j) * fx for j in kept}
+            kept_in = kept if REDISTRIBUTE else []
             gap = {j: max(0.0, target[j] - value.get(j, 0.0)) for j in members}
             trims, pot = [], spendable
             need = sum(gap.values()) - pot
             if need > 0:  # not enough cash: trim the companies far above their target, if it is worth the fee
-                over = sorted(((value[j] - target[j], j) for j in kept if value[j] - target[j] > REBALANCE_BAND * target[j]),
+                over = sorted(((value[j] - target[j], j) for j in kept_in if value[j] - target[j] > REBALANCE_BAND * target[j]),
                               reverse=True)
                 for excess, j in over:
                     if need <= 0:
@@ -211,7 +213,7 @@ class _Book:
                 chosen += pool[:take]
                 pool = pool[take:]
                 continue
-            for j in kept:  # top-ups of the kept companies, only when worth their fee
+            for j in kept_in:  # top-ups of the kept companies, only when worth their fee
                 q = bk.quantity(gap[j] * scale, self.price(t, j), fx)
                 if q >= 1 and bk.buy(q, self.price(t, j), fx)["fee"] * WORTH <= q * self.price(t, j) * fx:
                     buys.append((j, q))

@@ -151,3 +151,10 @@ def test_a_new_company_expected_to_grow_less_than_the_kept_ones_shares_the_cash_
     # the kept companies were topped up: no holding is far from the others although the new one started from nothing
     vals = [q * d.close[-1, j] for j, q in book.held_at_end.items()]
     assert max(vals) / min(vals) < 4.0
+
+
+@pytest.mark.requirement(REQ)
+def test_the_year_bars_read_the_replay_year_returns_for_both_their_scale_and_their_bars():
+    html = rotation_report.build({"dimensions": {"broker": []}, "variants": [], "benchmarks": {}})
+    assert "metrics.years[" not in html  # an old calendar-year lookup gave the axis a 0 % range and bars off the chart
+    assert html.count("metrics.year_blocks[yi]") == 2

@@ -241,7 +241,7 @@ function curveChart(host, ids, o) {
 function ddOf(vals) { let p = 0; return vals.map(v => { p = Math.max(p, v); return v / p - 1; }); }
 function yearBars(host, ids, h) {
   const years = [...Array(Math.max(...ids.map(i => byId[i].metrics.year_blocks.length))).keys()].map(k => 'Year ' + (k + 1)), w = width(host), c = chart(host, w, h, {l: 46, r: 10, t: 8, b: 24});
-  const all = ids.flatMap(i => years.map(y => byId[i].metrics.years[y] || 0)), lo = Math.min(0, ...all), hi = Math.max(0.01, ...all), ys = lin(lo, hi, c.m.t + c.ih, c.m.t); ys.d0 = lo; ys.d1 = hi;
+  const all = ids.flatMap(i => years.map((y, yi) => byId[i].metrics.year_blocks[yi] || 0)), lo = Math.min(0, ...all), hi = Math.max(0.01, ...all), ys = lin(lo, hi, c.m.t + c.ih, c.m.t); ys.d0 = lo; ys.d1 = hi;
   axes(c, lin(0, 1, c.m.l, c.m.l + c.iw), ys, {xticks: [], yfmt: t => (t * 100).toFixed(0) + '%'});
   const gw = c.iw / years.length, bw = Math.min(26, (gw - 8) / ids.length);
   years.forEach((y, yi) => { sv('text', {x: c.m.l + gw * (yi + .5), y: c.h - 6, 'text-anchor': 'middle', text: y}, c.s); ids.forEach((id, k) => { const v = byId[id].metrics.year_blocks[yi] || 0, x = c.m.l + gw * yi + (gw - bw * ids.length) / 2 + bw * k; const r = sv('rect', {x, width: bw - 2, y: Math.min(ys(0), ys(v)), height: Math.abs(ys(v) - ys(0)), fill: COLORS[k % COLORS.length]}, c.s); r.onmousemove = e => showTip(e, `${vlabel(byId[id])}<br>${y}: ${(v * 100).toFixed(1)}%`); r.onmouseleave = hideTip; }); });
