@@ -111,28 +111,32 @@ const median = a => { if (!a.length) return NaN; const s = [...a].sort((x, y) =>
 const quant = (a, q) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.min(s.length - 1, Math.floor(q * s.length))] : NaN; };
 
 // ---- metrics and dimensions -------------------------------------------------------------------------------------
-const spyRet = u => D.benchmarks[u]['SPY (SEK)'].metrics.return;
-V.forEach(v => { const m = v.metrics; m.alpha = m.return - spyRet(v.universe); m.profit = m.final - v.cash; m.profit_per_fee = m.fees > 0 ? m.profit / m.fees : null; m.mode = v.adaptive ? 'adaptive' : 'fixed'; v.within = v.period <= D.max_p_recommended; });
+const spyRet = u => D.benchmarks[u]['SPY (SEK)'].metrics.return, ewRet = u => D.benchmarks[u]['Equal weight of the universe'].metrics.return;
+V.forEach(v => { const m = v.metrics; m.alpha = m.return - ewRet(v.universe); m.alpha_spy = m.return - spyRet(v.universe); m.profit = m.final - v.cash; m.profit_per_fee = m.fees > 0 ? m.profit / m.fees : null; m.mode = v.adaptive ? 'adaptive' : 'fixed'; v.within = v.period <= D.max_p_recommended; });
 const MET = [
- {k:'final', l:'Final value (SEK)', f:'sek', d:1, t:'Equity at the end of the 5 years, after every fee.'},
- {k:'return', l:'Total return', f:'pct', d:1, t:'Final value over starting cash, minus 1.'},
+ {k:'final', l:'Final value (SEK)', f:'sek', d:1, t:'Cash left after selling every holding at the last close, fees paid: starting cash + sell - buy - fees.'},
+ {k:'return', l:'Profit (%)', f:'pct', d:1, t:'(sum of sells - sum of buys - sum of fees) / starting cash, with everything sold at the end. Fees are inside.'},
+ {k:'profit_after_tax', l:'Profit after tax (%)', f:'pct', d:1, t:'Profit less 30 % tax on a positive profit, over the starting cash. A loss pays no tax.'},
  {k:'first_year', l:'First-year return', f:'pct', d:1, t:'Return of the first year of the replay (the first fifth of it), after every fee.'},
  {k:'avg_year', l:'Average yearly return', f:'pct', d:1, t:'Mean of the five replay-year returns (each year measured from the equity at its start), after every fee.'},
  {k:'last_year', l:'Last-year return', f:'pct', d:1, t:'Return of the last year of the replay, after every fee.'},
  {k:'cagr', l:'CAGR', f:'pct', d:1, t:'Compound annual growth rate, after every fee.'},
- {k:'alpha', l:'Return vs SPY (SEK)', f:'pct', d:1, t:'Total return minus SPY converted to SEK, bought on day one.'},
+ {k:'alpha', l:'Profit vs the market', f:'pct', d:1, t:'Profit minus what buying and holding the whole market of this universe (equal weight, no fees) made. The Stockholm market is compared with the Stockholm companies, the US one with the US companies.'},
+ {k:'alpha_spy', l:'Profit vs SPY (SEK)', f:'pct', d:1, t:'Profit minus SPY converted to SEK, bought on day one, no fees.'},
  {k:'sharpe', l:'Sharpe', f:'num', d:1, t:'Mean daily return over its standard deviation, annualised (risk-free rate 0).'},
  {k:'sortino', l:'Sortino', f:'num', d:1, t:'Like Sharpe but only down days count as risk.'},
  {k:'calmar', l:'Calmar', f:'num', d:1, t:'CAGR over the worst fall from a peak.'},
  {k:'mdd', l:'Max drawdown', f:'pct', d:1, t:'Worst fall from a high (closer to 0 is better).'},
  {k:'vol', l:'Volatility', f:'pct', d:-1, t:'Annualised standard deviation of daily returns.'},
  {k:'under_days', l:'Longest time under water (sessions)', f:'int', d:-1, t:'Longest run of sessions below the previous equity peak.'},
- {k:'worst_year', l:'Worst calendar year', f:'pct', d:1, t:'Return of the worst calendar year (2021 and 2026 are part years).'},
- {k:'best_year', l:'Best calendar year', f:'pct', d:1, t:'Return of the best calendar year.'},
+ {k:'worst_year', l:'Worst year', f:'pct', d:1, t:'Return of the worst of the five replay years.'},
+ {k:'best_year', l:'Best year', f:'pct', d:1, t:'Return of the best of the five replay years.'},
  {k:'worst_day', l:'Worst day', f:'pct', d:1, t:'Largest one-day fall.'},
  {k:'fees', l:'Fees paid (SEK)', f:'sek', d:-1, t:'Courtage and currency fees over the whole replay.'},
- {k:'fees_pct', l:'Loss in fees (% of starting cash)', f:'pct', d:-1, t:'All courtage and currency fees paid over the replay, as a share of the starting cash. Every return in this report is already net of them.'},
- {k:'profit_per_fee', l:'Profit per SEK of fees', f:'num', d:1, t:'Net profit divided by fees paid.'},
+ {k:'fees_pct', l:'Fee drag (% of account a year)', f:'pct', d:-1, t:'Fees paid per year as a share of the average account value, so a large and a small account compare fairly. Every return in this report is already net of fees.'},
+ {k:'fee_share', l:'Share of gross profit eaten by fees', f:'pct', d:-1, t:'Fees over the profit before fees. Over 100 % would mean fees turned a gain into a loss; empty when there was no gross profit.'},
+ {k:'avg_equity', l:'Average account value (SEK)', f:'sek', d:0, t:'Mean daily value of the account, the base of the fee drag.'},
+ {k:'profit_per_fee', l:'Profit per SEK of fees', f:'num', d:1, t:'Net profit (SEK) divided by fees paid.'},
  {k:'orders', l:'Orders (fills)', f:'int', d:-1, t:'Every buy and sell.'},
  {k:'swaps', l:'Swaps made', f:'int', d:0, t:'Sell-one-buy-one events carried out.'},
  {k:'skipped', l:'Swaps skipped', f:'int', d:-1, t:'Events where nothing affordable could be bought, so nothing was sold.'},
@@ -244,7 +248,7 @@ function yearBars(host, ids, h) {
 }
 
 // ---- tab: overview ----------------------------------------------------------------------------------------------
-const OBJ = [['sharpe', 'Sharpe'], ['calmar', 'Calmar'], ['sortino', 'Sortino'], ['cagr', 'CAGR'], ['return', 'Total return'], ['alpha', 'Return vs SPY'], ['mdd', 'Max drawdown (least bad)'], ['final', 'Final value']];
+const OBJ = [['sharpe', 'Sharpe'], ['calmar', 'Calmar'], ['sortino', 'Sortino'], ['cagr', 'CAGR'], ['return', 'Profit (%)'], ['profit_after_tax', 'Profit after tax (%)'], ['alpha', 'Profit vs the market'], ['mdd', 'Max drawdown (least bad)'], ['final', 'Final value']];
 let OV = {obj: 'sharpe', pmax: D.max_p_recommended, agg: 'mean', top: 15};
 function configs(data) {
   const g = new Map(); data.forEach(v => { const k = [v.universe, v.broker, v.n, v.period].join('|'); if (!g.has(k)) g.set(k, []); g.get(k).push(v); });
@@ -267,15 +271,15 @@ function renderOverview() {
   ctl.appendChild(lab('Objective', sel('ob', OBJ, OV.obj, v => { OV.obj = v; renderOverview(); })));
   ctl.appendChild(lab('Aggregate over cash levels', sel('ag', [['mean', 'mean'], ['median', 'median'], ['min', 'worst case']], OV.agg, v => { OV.agg = v; renderOverview(); })));
   ctl.appendChild(lab('P limit (days)', sel('pm', [100, 60, 45, 30, 400].map(x => [x, x]), OV.pmax, v => { OV.pmax = +v; renderOverview(); })));
-  const cf = configs(within).map(c => ({...c, score: aggr(c.vs, OV.obj, OV.agg), ret: aggr(c.vs, 'return', 'mean'), dd: aggr(c.vs, 'mdd', 'mean'), fees: aggr(c.vs, 'fees_pct', 'mean'), worst: aggr(c.vs, 'return', 'min'), sharpe: aggr(c.vs, 'sharpe', 'mean')})).filter(c => Number.isFinite(c.score)).sort((a, b) => b.score - a.score);
-  const tbl = (rows, title) => { const t = el('table'); t.innerHTML = `<thead><tr><th class="l">#</th><th class="l">Universe</th><th class="l">Broker</th><th>N</th><th>P</th><th>${OV.obj} (${OV.agg})</th><th>Mean return</th><th>Worst-cash return</th><th>Mean max DD</th><th>Mean fees/cash</th><th>Mean Sharpe</th><th>cash levels</th></tr></thead>`; const tb = el('tbody'); rows.forEach((c, i) => { const tr = el('tr', {html: `<td class="l">${i + 1}</td><td class="l">${c.universe === 'us' ? 'US' : 'Stockholm'}</td><td class="l">${c.broker}</td><td>${c.n}</td><td>${c.period}</td><td><b>${fm(OV.obj, c.score)}</b></td><td class="${cls('return', c.ret)}">${fmt(c.ret, 'pct')}</td><td class="${cls('return', c.worst)}">${fmt(c.worst, 'pct')}</td><td>${fmt(c.dd, 'pct')}</td><td>${fmt(c.fees, 'pct')}</td><td>${fmt(c.sharpe, 'num')}</td><td>${c.vs.length}</td>`}); tr.style.cursor = 'pointer'; tr.onclick = () => { SEL = c.vs.slice().sort((a, b) => a.cash - b.cash).map(v => v.id).slice(0, 12); renderSelBadge(); showTab('compare'); }; tb.appendChild(tr); }); t.appendChild(tb); return t; };
+  const cf = configs(within).map(c => ({...c, score: aggr(c.vs, OV.obj, OV.agg), ret: aggr(c.vs, 'return', 'mean'), tax: aggr(c.vs, 'profit_after_tax', 'mean'), dd: aggr(c.vs, 'mdd', 'mean'), fees: aggr(c.vs, 'fees_pct', 'mean'), worst: aggr(c.vs, 'return', 'min'), sharpe: aggr(c.vs, 'sharpe', 'mean')})).filter(c => Number.isFinite(c.score)).sort((a, b) => b.score - a.score);
+  const tbl = (rows, title) => { const t = el('table'); t.innerHTML = `<thead><tr><th class="l">#</th><th class="l">Universe</th><th class="l">Broker</th><th>N</th><th>P</th><th>${OV.obj} (${OV.agg})</th><th>Mean profit</th><th>Mean profit after tax</th><th>Worst-cash profit</th><th>Mean max DD</th><th>Mean fee drag</th><th>Mean Sharpe</th><th>cash levels</th></tr></thead>`; const tb = el('tbody'); rows.forEach((c, i) => { const tr = el('tr', {html: `<td class="l">${i + 1}</td><td class="l">${c.universe === 'us' ? 'US' : 'Stockholm'}</td><td class="l">${c.broker}</td><td>${c.n}</td><td>${c.period}</td><td><b>${fm(OV.obj, c.score)}</b></td><td class="${cls('return', c.ret)}">${fmt(c.ret, 'pct')}</td><td class="${cls('return', c.tax)}">${fmt(c.tax, 'pct')}</td><td class="${cls('return', c.worst)}">${fmt(c.worst, 'pct')}</td><td>${fmt(c.dd, 'pct')}</td><td>${fmt(c.fees, 'pct')}</td><td>${fmt(c.sharpe, 'num')}</td><td>${c.vs.length}</td>`}); tr.style.cursor = 'pointer'; tr.onclick = () => { SEL = c.vs.slice().sort((a, b) => a.cash - b.cash).map(v => v.id).slice(0, 12); renderSelBadge(); showTab('compare'); }; tb.appendChild(tr); }); t.appendChild(tb); return t; };
   card.appendChild(desc('The ranking: each row is one setup (market, broker, N, P) averaged over the starting-cash levels you filtered, ordered by the chosen objective. The first row is the optimal force-swap strategy under that objective, within the P limit.')); card.appendChild(el('h3', {text: 'Top ' + OV.top + ' configurations (click a row to compare its cash levels)'})); card.appendChild(tbl(cf.slice(0, OV.top)));
   const per = el('div', {class: 'grid g2'}); card.appendChild(el('h3', {text: 'Best configuration per universe and per broker'})); card.appendChild(per);
   const best = (pred, title) => { const x = cf.filter(pred)[0]; return x ? [title, x] : null; };
   const rows = [];
   rows.push(best(c => true, market() + ' best'));
   D.dimensions.broker.filter(b => cf.some(c => c.broker === b)).forEach(b => rows.push(best(c => c.broker === b, b)));
-  const bt = el('table'); bt.innerHTML = '<thead><tr><th class="l">Scope</th><th>N</th><th>P</th><th>' + OV.obj + '</th><th>Mean return</th><th>Mean fees/cash</th></tr></thead>'; const bb = el('tbody'); rows.filter(Boolean).forEach(([t, c]) => bb.appendChild(el('tr', {html: `<td class="l">${t}</td><td>${c.n}</td><td>${c.period}</td><td>${fm(OV.obj, c.score)}</td><td class="${cls('return', c.ret)}">${fmt(c.ret, 'pct')}</td><td>${fmt(c.fees, 'pct')}</td>`}))); bt.appendChild(bb); card.appendChild(bt);
+  const bt = el('table'); bt.innerHTML = '<thead><tr><th class="l">Scope</th><th>N</th><th>P</th><th>' + OV.obj + '</th><th>Mean profit</th><th>Mean fee drag</th></tr></thead>'; const bb = el('tbody'); rows.filter(Boolean).forEach(([t, c]) => bb.appendChild(el('tr', {html: `<td class="l">${t}</td><td>${c.n}</td><td>${c.period}</td><td>${fm(OV.obj, c.score)}</td><td class="${cls('return', c.ret)}">${fmt(c.ret, 'pct')}</td><td>${fmt(c.fees, 'pct')}</td>`}))); bt.appendChild(bb); card.appendChild(bt);
   const beyond = configs(all.filter(v => v.period > OV.pmax)).map(c => ({...c, score: aggr(c.vs, OV.obj, OV.agg)})).filter(c => Number.isFinite(c.score)).sort((a, b) => b.score - a.score)[0];
   if (cf[0] && beyond) card.appendChild(el('p', {class: 'small', html: `<b>What the P limit costs or saves:</b> the best configuration up to ${OV.pmax} days scores ${fm(OV.obj, cf[0].score)} (${cf[0].universe}, ${cf[0].broker}, N${cf[0].n}, P${cf[0].period}); the best beyond the limit (benchmark) scores ${fm(OV.obj, beyond.score)} (${beyond.universe}, ${beyond.broker}, N${beyond.n}, P${beyond.period}).`}));
   const grid = el('div', {class: 'grid g2'}); root.appendChild(grid);
@@ -291,7 +295,7 @@ function factorBars(host, data, k) {
 }
 
 // ---- tab: explorer ----------------------------------------------------------------------------------------------
-let EX = {sort: 'sharpe', dir: -1, page: 0, size: 50, cols: ['final', 'first_year', 'avg_year', 'last_year', 'fees_pct', 'mdd', 'sharpe', 'calmar', 'fees', 'orders', 'swaps'], q: ''};
+let EX = {sort: 'sharpe', dir: -1, page: 0, size: 50, cols: ['return', 'profit_after_tax', 'first_year', 'avg_year', 'last_year', 'fees_pct', 'mdd', 'sharpe', 'calmar', 'fees', 'orders', 'swaps'], q: ''};
 function renderExplorer() {
   const root = $('#t-explorer'); root.innerHTML = '';
   const card = el('div', {class: 'card'}); root.appendChild(card); card.appendChild(el('h2', {text: 'All variants'}));
@@ -378,8 +382,8 @@ function renderTrend() {
   const bd = el('input', {type: 'checkbox'}); bd.checked = TR.band; bd.onchange = () => { TR.band = bd.checked; renderTrend(); }; ctl.appendChild(lab('Band', bd));
   const host = el('div'); card.appendChild(host); trendChart(host, filt(), {...TR, h: 420});
   const sh = el('div', {class: 'grid g2'}); root.appendChild(sh);
-  const TRD = {'Sharpe by N': 'Risk-adjusted return against the number of companies held: does spreading over more companies pay?', 'Fees over starting cash, by starting cash': 'Fees as a share of the money you start with, for each starting amount: small accounts pay more because of minimum fees.', 'Orders by P': 'How many buy and sell orders the strategy made at each swap period: fewer orders means fewer fees.', 'Fees over starting cash, by P': 'The share of starting cash lost to fees at each swap period: swapping more often costs more.'};
-  [['n', 'sharpe', 'Sharpe by N'], ['cash', 'fees_pct', 'Fees over starting cash, by starting cash'], ['period', 'orders', 'Orders by P'], ['period', 'fees_pct', 'Fees over starting cash, by P']].forEach(([x, y, t]) => { const cc = el('div', {class: 'card'}, [el('h2', {text: t}), desc(TRD[t])]); const hh = el('div'); cc.appendChild(hh); sh.appendChild(cc); requestAnimationFrame(() => trendChart(hh, filt(), {x, y, series: TR.series, agg: 'median', band: false, h: 260})); });
+  const TRD = {'Sharpe by N': 'Risk-adjusted return against the number of companies held: does spreading over more companies pay?', 'Fee drag, by starting cash': 'Fees per year as a share of the average account value, for each starting amount: small accounts pay more because of minimum fees.', 'Orders by P': 'How many buy and sell orders the strategy made at each swap period: fewer orders means fewer fees.', 'Fee drag, by P': 'The yearly fee drag at each swap period: swapping more often costs more.'};
+  [['n', 'sharpe', 'Sharpe by N'], ['cash', 'fees_pct', 'Fee drag, by starting cash'], ['period', 'orders', 'Orders by P'], ['period', 'fees_pct', 'Fee drag, by P']].forEach(([x, y, t]) => { const cc = el('div', {class: 'card'}, [el('h2', {text: t}), desc(TRD[t])]); const hh = el('div'); cc.appendChild(hh); sh.appendChild(cc); requestAnimationFrame(() => trendChart(hh, filt(), {x, y, series: TR.series, agg: 'median', band: false, h: 260})); });
 }
 function trendChart(host, data, o) {
   const w = width(host), c = chart(host, w, o.h, {l: 56, r: 14, t: 10, b: 32}), xk = o.x, xvals = dimVals(xk).filter(x => data.some(v => DIM[xk].g(v) === x)), cats = o.series === 'none' ? ['all'] : dimVals(o.series).filter(x => data.some(v => DIM[o.series].g(v) === x));
@@ -391,7 +395,7 @@ function trendChart(host, data, o) {
   const xs = lin(x0, x1, c.m.l + 14, c.m.l + c.iw - 14), ys = lin(lo - pad, hi + pad, c.m.t + c.ih, c.m.t); xs.d0 = x0; xs.d1 = x1; ys.d0 = lo - pad; ys.d1 = hi + pad;
   if (xk === 'period') { const k = xvals.findIndex(p => p > D.max_p_recommended); if (k > 0) { const x = (xs(k - 1) + xs(k)) / 2; sv('rect', {x, y: c.m.t, width: Math.max(0, c.m.l + c.iw - x), height: c.ih, fill: '#ffffff0d'}, c.s); } }
   axes(c, xs, ys, {xticks: xvals.map(pos), xfmt: t => { const x = xvals[t]; return xk === 'cash' ? x / 1000 + 'k' : x; }, yfmt: t => fmtAxis(o.y, t), yl: MK[o.y].l, xl: DIM[xk].l});
-  if (o.y === 'return' || o.y === 'cagr' || o.y === 'alpha') sv('line', {x1: c.m.l, x2: c.m.l + c.iw, y1: ys(0), y2: ys(0), stroke: '#555'}, c.s);
+  if (o.y === 'return' || o.y === 'cagr' || o.y === 'alpha' || o.y === 'profit_after_tax') sv('line', {x1: c.m.l, x2: c.m.l + c.iw, y1: ys(0), y2: ys(0), stroke: '#555'}, c.s);
   S.forEach(s => { if (o.band && s.pts.length > 1) sv('path', {d: s.pts.map((p, i) => (i ? 'L' : 'M') + xs(pos(p.x)).toFixed(1) + ' ' + ys(p.hi).toFixed(1)).join('') + s.pts.slice().reverse().map(p => 'L' + xs(pos(p.x)).toFixed(1) + ' ' + ys(p.lo).toFixed(1)).join('') + 'Z', fill: s.color, opacity: .12}, c.s); sv('path', {d: s.pts.map((p, i) => (i ? 'L' : 'M') + xs(pos(p.x)).toFixed(1) + ' ' + ys(p.y).toFixed(1)).join(''), fill: 'none', stroke: s.color, 'stroke-width': 2}, c.s);
     s.pts.forEach(p => { const r = sv('circle', {cx: xs(pos(p.x)), cy: ys(p.y), r: 4, fill: s.color, style: 'cursor:pointer'}, c.s); r.onmousemove = e => showTip(e, `<b>${o.series === 'none' ? '' : DIM[o.series].l + ' ' + s.name + '<br>'}${DIM[xk].l} ${p.x}</b><br>${o.agg} ${MK[o.y].l}: <b>${fm(o.y, p.y)}</b><br>10–90%: ${fm(o.y, p.lo)} … ${fm(o.y, p.hi)}<br>${p.n} variants`); r.onmouseleave = hideTip; }); });
   if (o.series !== 'none') { const lg = el('div', {class: 'legend'}); S.forEach(s => lg.appendChild(el('span', {html: `<i style="background:${s.color}"></i>${s.name}`}))); host.appendChild(lg); }
@@ -403,7 +407,7 @@ function renderCompare() {
   const root = $('#t-compare'); root.innerHTML = ''; const card = el('div', {class: 'card'}); root.appendChild(card); card.appendChild(el('h2', {text: 'Compare selected variants'}));
   if (!SEL.length) { card.appendChild(el('p', {text: 'Nothing selected yet. Tick variants in the explorer, click a row of the optimal finder or a heatmap cell, or shift-click a scatter dot.'})); card.appendChild(el('button', {class: 'b', text: 'Select the top 5 by Sharpe within the P limit', onclick: () => { SEL = filt().filter(v => v.within).sort((a, b) => b.metrics.sharpe - a.metrics.sharpe).slice(0, 5).map(v => v.id); renderSelBadge(); renderCompare(); }})); return; }
   const ctl = el('div', {class: 'ctl'}); card.appendChild(ctl);
-  ctl.appendChild(lab('Chart', sel('cm', [['growth', 'Growth multiple'], ['return', 'Return %'], ['dd', 'Drawdown (month-end)']], CP.mode, v => { CP.mode = v; renderCompare(); })));
+  ctl.appendChild(lab('Chart', sel('cm', [['growth', 'Growth multiple'], ['return', 'Profit %'], ['dd', 'Drawdown (month-end)']], CP.mode, v => { CP.mode = v; renderCompare(); })));
   const lg = el('input', {type: 'checkbox'}); lg.checked = CP.log; lg.onchange = () => { CP.log = lg.checked; renderCompare(); }; ctl.appendChild(lab('Log scale', lg));
   const bn = el('input', {type: 'checkbox'}); bn.checked = CP.bench; bn.onchange = () => { CP.bench = bn.checked; renderCompare(); }; ctl.appendChild(lab('Benchmarks', bn));
   ctl.appendChild(el('button', {class: 'b', text: 'Clear', onclick: () => { SEL = []; renderSelBadge(); renderCompare(); }}));
@@ -431,16 +435,16 @@ function renderBrokers() {
 function renderMethod() {
   const root = $('#t-method'); root.innerHTML = '';
   root.appendChild(el('div', {class: 'card', html: `<h2>Method and caveats</h2>
-<h3>Brokers</h3><ul><li>Only brokers that file the tax for a Swedish resident are kept: Avanza and Nordnet, in an ISK (tax is a yearly flat levy on the account, nothing to report per trade). Interactive Brokers was removed: no ISK, every gain is yours to report. Each broker's classes are modelled for both markets (Avanza: Start, Mini, Small, Medium, Fast Pris; Nordnet: Mini, Small, Medium); Start is Stockholm only.</li><li>Every return shown is net: fees are paid inside the simulation, never added back. <b>Loss in fees</b> is the total fees as a share of the starting cash.</li></ul><h3>The strategy</h3><ul><li>Hold N companies (or an adaptive number: as many as the equity allows at a SEK slice each, 2 to 10) in equal-ish parts.</li>
+<h3>Brokers</h3><ul><li>Only brokers that file the tax for a Swedish resident are kept: Avanza and Nordnet, in an ISK (tax is a yearly flat levy on the account, nothing to report per trade). Interactive Brokers was removed: no ISK, every gain is yours to report. Each broker's classes are modelled for both markets (Avanza: Start, Mini, Small, Medium, Fast Pris; Nordnet: Mini, Small, Medium); Start is Stockholm only.</li><li>Every return shown is net: fees are paid inside the simulation, never added back. <b>Fee drag</b> is the fees paid per year as a share of the average account value. <b>Profit</b> is (sells - buys - fees) / starting cash with everything sold at the end; <b>profit after tax</b> takes 30 % of a positive profit.</li></ul><h3>The strategy</h3><ul><li>Hold N companies (or an adaptive number: as many as the equity allows at a SEK slice each, 2 to 10) in equal-ish parts.</li>
 <li>Every P calendar days (market-closed days count; the swap runs on the first session on or after the date) <b>force-swap one</b>: sell the weakest-scored holding and buy the best-scored company not held. The one sold is not bought back at once.</li>
 <li>Decisions use the scores of the previous close; trades fill at the session's open through the broker's cost model, in whole shares.</li>
-<li>Each purchase is a plan: 10 % of the equity is never spent, a company gets a share of the spendable cash proportional to its score (at most 40 % of the equity), a company whose share the budget cannot buy is replaced by the next candidate, and a swap with nothing affordable to buy is skipped (nothing is sold).</li>
+<li>Each P days: sell the holding with the lowest expected return; pick the not-owned company with the highest expected return and buy it. 10 % of the equity is never spent. Every company, the new one and the N-1 kept ones, has a target share of the rest proportional to its expected growth (at least half an equal share, at most 40 % of the equity). The cash from the sale goes to whoever is below target, so a new company expected to grow less than the kept ones shares the cash with them. A kept company far above its target (over a quarter) is trimmed only when the cash cannot fill the gaps, and no extra order is placed unless its fee is under 5 % of what it moves. A company whose share the budget cannot buy is replaced by the next candidate, and a swap with nothing affordable to buy is skipped (nothing is sold).</li><li>At the end everything is sold at the last close, so profit is (sells - buys - fees) / starting cash.</li>
 <li>Adaptive N grows or shrinks as the equity moves; when it shrinks the weakest extras are sold, when it grows the swap also buys the extra companies.</li></ul>
 <h3>The grid</h3><ul><li>Markets: ${Object.entries(D.universes).map(([u, x]) => (u === 'us' ? 'US' : 'Stockholm') + ' (' + x.companies + ' companies)').join(', ')}. <b>They are kept separate</b>: each has its own brokers and cost models, every view shows one market at a time, and no variant holds companies of both.</li>
 <li>Starting cash: ${D.dimensions.cash.map(x => x / 1000 + 'k').join(', ')} SEK. P: ${D.dimensions.period.join(', ')} days. N: ${D.dimensions.n.join(', ')}.</li>
 <li>Window: ${D.window[0]} to ${D.window[1]} (5 years). Benchmarks: SPY converted to SEK and the equal-weight buy-and-hold universe.</li></ul>
 <h3>Scores</h3><ul><li>Every company is scored each session by the models the live engine already trained (${D.models.join(', ')}): a skill-weighted vote of the price models, as the engine computes it, from bars up to that close. Nothing is refitted.</li></ul>
-<h3>Why the numbers are optimistic</h3><ul><li><b>Look-ahead:</b> the saved models were trained on data up to 2026-11-25, which contains the whole replay. A rotation on those scores sees the future through the model.</li>
+<h3>Why the numbers are optimistic</h3><ul><li><b>Luck of the path:</b> the same strategy with 10k or 15k SEK can end far apart, because whole shares, the starting day and a few lucky picks decide a lot. Trust regions of the grid and the spread between starting-cash levels, not the best single variant.</li><li><b>Tax:</b> profit after tax takes a flat 30 % of a positive profit, as asked. An ISK actually pays a small yearly levy on its value instead, so after-tax figures here are conservative for an ISK.</li><li><b>Look-ahead:</b> the saved models were trained on data up to 2026-11-25, which contains the whole replay. A rotation on those scores sees the future through the model.</li>
 <li><b>Survivorship:</b> the universes are today's companies; those that fell out are missing.</li>
 <li><b>Many trials:</b> ${V.length.toLocaleString()} variants were run; the best ones are partly luck. Look for regions where neighbouring settings agree.</li>
 <li><b>Fees:</b> some brokers' prices are assumptions (see the Brokers tab). Spreads and slippage are not modelled; fills are at the open.</li>

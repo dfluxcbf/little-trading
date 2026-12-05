@@ -39,7 +39,7 @@ def test_a_book_holds_n_companies_swaps_one_per_period_and_keeps_the_reserve():
     v = R.Variant("us", "avanza-mini", 1_000_000.0, 30, 5)
     res = R.run(v, d)
     book = res["book"]
-    assert len(book.qty) == 5 and len(res["swaps"]) == len(R.event_sessions(d.dates, 30)) - res["skipped"]
+    assert len(book.held_at_end) == 5 and len(res["swaps"]) == len(R.event_sessions(d.dates, 30)) - res["skipped"]
     assert res["equity"][0] == 1_000_000.0 and res["cash_share"][5:].min() >= 0.0
     assert min(res["cash_share"][2:]) >= 0.05  # the 10 % reserve was never spent into (fees and prices move it a little)
     assert all(sold != bought for _, sold, bought in res["swaps"])
@@ -119,4 +119,35 @@ def test_year_returns_and_fee_loss_are_net_of_fees():
     for b in m["year_blocks"]:
         growth *= 1 + b
     assert growth - 1 == pytest.approx(m["return"])  # the yearly blocks chain to the total, which is the equity after fees
-    assert m["fees"] > 0 and m["fees_pct"] == pytest.approx(m["fees"] / 10_000.0)
+    assert m["fees"] > 0 and m["fees_pct"] == pytest.approx(m["fees"] / m["avg_equity"] / (len(d.dates) / 365.25), rel=0.02)
+
+
+@pytest.mark.requirement(REQ)
+def test_profit_is_sell_minus_buy_minus_fees_over_the_starting_cash_and_tax_is_30_percent_of_a_gain():
+    d = make_data()
+    v = R.Variant("us", "avanza-mini", 20_000.0, 14, 4)
+    res = R.run(v, d)
+    book = res["book"]
+    m = R.metrics(res, d, v)
+    assert book.qty == {} and book.held_at_end  # everything is sold at the end
+    assert m["return"] == pytest.approx((book.sum_sell - book.sum_buy - res["fees"]) / 20_000.0)
+    gain = m["final"] - 20_000.0
+    assert m["tax"] == pytest.approx(0.30 * max(0.0, gain)) and m["profit_after_tax"] == pytest.approx((gain - m["tax"]) / 20_000.0)
+    assert m["fee_share"] is None or m["fee_share"] == pytest.approx(res["fees"] / (gain + res["fees"]))
+
+
+@pytest.mark.requirement(REQ)
+def test_a_new_company_expected_to_grow_less_than_the_kept_ones_shares_the_cash_with_them():
+    d = make_data(S=8)
+    d.scores[:] = 0.0
+    d.scores[:, 0:4] = 3.0  # four strong companies are bought first
+    d.scores[:, 4] = 1.0  # the best outsider is weaker than every kept company
+    v = R.Variant("us", "avanza-mini", 1_000_000.0, 30, 4)
+    res = R.run(v, d)
+    first = [t for t, *_ in res["swaps"]]
+    assert first, "a swap was made"
+    book = res["book"]
+    assert len(book.held_at_end) == 4
+    # the kept companies were topped up: no holding is far from the others although the new one started from nothing
+    vals = [q * d.close[-1, j] for j, q in book.held_at_end.items()]
+    assert max(vals) / min(vals) < 4.0

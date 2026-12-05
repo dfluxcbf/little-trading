@@ -21,6 +21,9 @@ from .. import broker as brokers
 
 CEILING = 10
 RESERVE, MAX_POSITION, SPARES = 0.10, 0.40, 15
+TAX = 0.30  # on a positive profit, as asked (an ISK actually pays a yearly levy on its value instead)
+REBALANCE_BAND = 0.25  # a kept company is trimmed only when it is this far above its target share ...
+WORTH = 20.0  # ... and any extra order is placed only when its fee is under 1/WORTH of what it moves
 TRADING_DAYS = 252
 
 
@@ -96,8 +99,11 @@ class _Book:
         self.qty: dict[int, int] = {}
         self.cost: dict[int, float] = {}
         self.fees = 0.0
+        self.sum_buy = 0.0  # value of the shares bought and sold, in SEK before fees
+        self.sum_sell = 0.0
         self.fills: list[date] = []  # one date per order
         self.mini = False
+        self.held_at_end: dict[int, int] = {}
         self.skipped = 0
         self.adapted = 0
         self.swaps: list[tuple[int, int, int]] = []  # (session, sold, bought)
@@ -127,37 +133,90 @@ class _Book:
             total += q * p * fx
         return total
 
-    def sell(self, t: int, j: int, bk) -> bool:
+    def sell(self, t: int, j: int, bk, qty: int | None = None) -> bool:
+        """Sells the whole holding, or `qty` shares of it."""
         p = self.price(t, j)
         if p is None or j not in self.qty:
             return False
-        out = bk.sell(self.qty[j], p, float(self.d.fx[t]))
+        q = self.qty[j] if qty is None else min(qty, self.qty[j])
+        fx = float(self.d.fx[t])
+        out = bk.sell(q, p, fx)
         self.cash += out["cash"]
         self.fees += out["fee"]
+        self.sum_sell += q * p * fx
         self.fills.append(self.d.dates[t])
-        del self.qty[j], self.cost[j]
+        if q >= self.qty[j]:
+            del self.qty[j], self.cost[j]
+        else:
+            self.qty[j] -= q
         return True
 
-    def buy_plan(self, t: int, slots: int, spendable: float, cap: float, bk, exclude: set) -> list[tuple[int, int]]:
-        """(company, shares) for up to `slots` purchases of the best candidates the budgets can buy, or fewer."""
-        row = self.d.scores[t - 1]
-        order = [int(j) for j in np.argsort(-np.where(np.isfinite(row), row, -np.inf), kind="stable")
-                 if np.isfinite(row[j]) and int(j) not in self.qty and int(j) not in exclude][:slots + SPARES]
-        order = [j for j in order if self.price(t, j) is not None]
+    def buy(self, t: int, j: int, q: int, bk, reserve: float) -> bool:
         fx = float(self.d.fx[t])
+        p = self.price(t, j)
+        out = bk.buy(q, p, fx)
+        if out["cash"] > self.cash - reserve + 1e-6:
+            return False  # never spend into the reserve (fees moved it): the order is dropped
+        self.cash -= out["cash"]
+        self.fees += out["fee"]
+        self.sum_buy += q * p * fx
+        self.qty[j] = self.qty.get(j, 0) + q
+        self.cost[j] = self.cost.get(j, 0.0) + out["cash"]
+        self.fills.append(self.d.dates[t])
+        return True
+
+    def plan(self, t: int, slots: int, spendable: float, invest: float, equity: float, bk, sells: list) -> tuple | None:
+        """The orders of one round: (trims, buys), each a list of (company, shares), or None when no new company is affordable.
+
+        The new companies and the kept ones get target shares of `invest` proportional to their expected growth (the score,
+        with at least half an equal share each, one company at most MAX_POSITION of the equity). The cash from the sale is
+        spread over whoever is below target, the new company first: when the new company is expected to grow less than the
+        kept ones they get their share of the cash too. Only when the cash cannot fill the gaps, a kept company far above
+        its target is trimmed, and only when the order is worth its fee."""
+        row, fx = self.d.scores[t - 1], float(self.d.fx[t])
+        kept = [j for j in self.qty if j not in sells and self.price(t, j) is not None]
+        order = [int(j) for j in np.argsort(-np.where(np.isfinite(row), row, -np.inf), kind="stable")
+                 if np.isfinite(row[j]) and int(j) not in self.qty and int(j) not in sells][:slots + SPARES]
+        order = [j for j in order if self.price(t, j) is not None]
         chosen, pool = order[:slots], order[slots:]
+        sc = lambda j: float(row[j]) if np.isfinite(row[j]) else 0.0  # noqa: E731
         while chosen:
-            w = weights_for([float(row[j]) for j in chosen])
-            plan = [(j, bk.quantity(min(spendable * wi, cap), self.price(t, j), fx)) for j, wi in zip(chosen, w)]
-            bad = [j for j, q in plan if q < 1]
-            if not bad:
-                return plan
-            self.adapted += 1  # the plan is adapted: what cannot be bought is replaced by the next candidate
-            chosen = [j for j in chosen if j not in bad]
-            take = min(len(bad), len(pool))
-            chosen += pool[:take]
-            pool = pool[take:]
-        return []
+            members = kept + chosen
+            w = weights_for([sc(j) for j in members])
+            target = {j: min(wi * invest, MAX_POSITION * equity) for j, wi in zip(members, w)}
+            value = {j: self.qty[j] * self.price(t, j) * fx for j in kept}
+            gap = {j: max(0.0, target[j] - value.get(j, 0.0)) for j in members}
+            trims, pot = [], spendable
+            need = sum(gap.values()) - pot
+            if need > 0:  # not enough cash: trim the companies far above their target, if it is worth the fee
+                over = sorted(((value[j] - target[j], j) for j in kept if value[j] - target[j] > REBALANCE_BAND * target[j]),
+                              reverse=True)
+                for excess, j in over:
+                    if need <= 0:
+                        break
+                    q = int(min(excess, need) / (self.price(t, j) * fx))
+                    if q >= 1 and bk.sell(q, self.price(t, j), fx)["fee"] * WORTH <= q * self.price(t, j) * fx:
+                        trims.append((j, q))
+                        got = bk.sell(q, self.price(t, j), fx)["cash"]
+                        pot += got
+                        need -= got
+            total = sum(gap.values())
+            scale = min(1.0, pot / total) if total > 0 else 0.0
+            buys = [(j, bk.quantity(gap[j] * scale, self.price(t, j), fx)) for j in chosen]
+            bad = [j for j, q in buys if q < 1]
+            if bad:
+                self.adapted += 1  # the plan is adapted: what cannot be bought is replaced by the next candidate
+                chosen = [j for j in chosen if j not in bad]
+                take = min(len(bad), len(pool))
+                chosen += pool[:take]
+                pool = pool[take:]
+                continue
+            for j in kept:  # top-ups of the kept companies, only when worth their fee
+                q = bk.quantity(gap[j] * scale, self.price(t, j), fx)
+                if q >= 1 and bk.buy(q, self.price(t, j), fx)["fee"] * WORTH <= q * self.price(t, j) * fx:
+                    buys.append((j, q))
+            return trims, buys
+        return None
 
 
 def n_target(v: Variant, equity: float) -> int:
@@ -195,24 +254,18 @@ def run(v: Variant, data: Data) -> dict:
         est = sum(bk.sell(book.qty[j], book.price(t, j), float(data.fx[t]))["cash"] for j in sells)
         reserve = RESERVE * equity
         spendable = max(0.0, book.cash + est - reserve)
-        plan = book.buy_plan(t, slots, spendable, MAX_POSITION * equity, bk, set(sells)) if slots else []
-        if slots and not plan:
+        plan = book.plan(t, slots, spendable, equity - reserve, equity, bk, sells) if slots else ([], [])
+        if slots and plan is None:
             book.skipped += 1  # nothing affordable to buy: nothing is sold either
             return
+        trims, buys = plan
         for j in sells:
             book.sell(t, j, bk)
-        fx = float(data.fx[t])
-        for j, q in plan:
-            out = bk.buy(q, book.price(t, j), fx)
-            if out["cash"] > book.cash - reserve + 1e-6:
-                continue  # never spend into the reserve (fees moved it): the order is dropped
-            book.cash -= out["cash"]
-            book.fees += out["fee"]
-            book.qty[j] = q
-            book.cost[j] = out["cash"]
-            book.fills.append(data.dates[t])
-        if sells and plan:
-            book.swaps.append((t, sells[0], plan[0][0]))
+        for j, q in trims:
+            book.sell(t, j, bk, q)
+        placed = [book.buy(t, j, q, bk, reserve) for j, q in buys]
+        if sells and buys and placed[0]:
+            book.swaps.append((t, sells[0], buys[0][0]))
         states.append((t, book.cash, dict(book.qty)))
 
     for i, t in enumerate(trades):
@@ -232,6 +285,19 @@ def run(v: Variant, data: Data) -> dict:
         held_days[t0:t1] = len(qty)
         cash_share[t0:t1] = cash / np.maximum(eq[t0:t1], 1e-9)
     eq[0] = v.cash
+    # sell everything at the last close, so every figure is what the strategy really leaves after its fees
+    last = T - 1
+    book.held_at_end = dict(book.qty)
+    bk = book.broker(last, len(book.qty), float(eq[last]))
+    for j in list(book.qty):
+        p, fx = float(data.ffill[last, j]), float(data.fx[last])
+        if p > 0:
+            out = bk.sell(book.qty[j], p, fx)
+            book.cash += out["cash"]
+            book.fees += out["fee"]
+            book.sum_sell += book.qty[j] * p * fx
+        del book.qty[j]
+    eq[last] = book.cash
     return {"equity": eq, "fees": book.fees, "orders": len(book.fills), "swaps": book.swaps, "skipped": book.skipped,
             "adapted": book.adapted, "held": held_days, "cash_share": cash_share, "book": book}
 
@@ -273,15 +339,21 @@ def metrics(res: dict, data: Data, v: Variant) -> dict:
             wins.append(data.close[h, bought] / data.open[t, bought] > data.close[h, sold] / data.open[t, sold])
     down = r[r < 0]
     sortino = float(np.mean(r) / np.std(down) * np.sqrt(TRADING_DAYS)) if len(down) > 1 and np.std(down) > 0 else 0.0
+    avg_eq = float(np.mean(eq[1:])) if T > 1 else float(v.cash)
+    profit_sek = final - v.cash  # = sell - buy - fees: the strategy ends fully sold, so nothing is left unrealised
+    tax = TAX * max(0.0, profit_sek)
+    gross = profit_sek + res["fees"]
+    blocks_best, blocks_worst = max(blocks), min(blocks)
     return {
-        "final": final, "return": final / v.cash - 1, "cagr": cagr, "mdd": mdd, "vol": vol,
+        "final": final, "return": profit_sek / v.cash, "profit_after_tax": (profit_sek - tax) / v.cash, "tax": tax,
+        "fee_share": res["fees"] / gross if gross > 0 else None, "avg_equity": avg_eq, "cagr": cagr, "mdd": mdd, "vol": vol,
         "sharpe": float(np.mean(r) / np.std(r) * np.sqrt(TRADING_DAYS)) if len(r) > 1 and np.std(r) > 0 else 0.0,
         "sortino": sortino, "calmar": float(cagr / abs(mdd)) if mdd < -1e-9 else 0.0,
-        "fees": res["fees"], "fees_pct": res["fees"] / v.cash, "orders": res["orders"], "swaps": len(res["swaps"]),
+        "fees": res["fees"], "fees_pct": res["fees"] / avg_eq / years, "orders": res["orders"], "swaps": len(res["swaps"]),
         "skipped": res["skipped"], "adapted": res["adapted"],
         "avg_held": float(np.mean(res["held"][1:])) if T > 1 else 0.0, "avg_cash": float(np.mean(res["cash_share"][1:])),
         "swap_win": float(np.mean(wins)) if wins else None, "under_days": longest,
-        "best_year": max(by_year.values()) if by_year else 0.0, "worst_year": min(by_year.values()) if by_year else 0.0,
+        "best_year": blocks_best, "worst_year": blocks_worst,
         "first_year": blocks[0], "last_year": blocks[-1], "avg_year": float(np.mean(blocks)), "year_blocks": blocks,
         "years": by_year, "mini": book.mini,
         "best_day": float(r.max()) if len(r) else 0.0, "worst_day": float(r.min()) if len(r) else 0.0,
