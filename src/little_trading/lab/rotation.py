@@ -259,6 +259,12 @@ def metrics(res: dict, data: Data, v: Variant) -> dict:
     for y, ix in sorted(ys.items()):
         by_year[str(y)] = float(eq[ix[-1]] / prev - 1)
         prev = float(eq[ix[-1]])
+    # the replay cut into equal blocks of about a year: first, last and average yearly return (equity already pays every fee)
+    n_y = max(1, round(years))
+    span = (data.dates[-1] - data.dates[0]).days
+    cuts = [0] + [next(i for i, d in enumerate(data.dates) if (d - data.dates[0]).days >= span * k / n_y)
+                  for k in range(1, n_y)] + [T - 1]
+    blocks = [float(eq[b] / max(eq[a], 1e-9) - 1) for a, b in zip(cuts, cuts[1:])]
     book = res["book"]
     wins = []
     for t, sold, bought in res["swaps"]:
@@ -276,6 +282,7 @@ def metrics(res: dict, data: Data, v: Variant) -> dict:
         "avg_held": float(np.mean(res["held"][1:])) if T > 1 else 0.0, "avg_cash": float(np.mean(res["cash_share"][1:])),
         "swap_win": float(np.mean(wins)) if wins else None, "under_days": longest,
         "best_year": max(by_year.values()) if by_year else 0.0, "worst_year": min(by_year.values()) if by_year else 0.0,
+        "first_year": blocks[0], "last_year": blocks[-1], "avg_year": float(np.mean(blocks)), "year_blocks": blocks,
         "years": by_year, "mini": book.mini,
         "best_day": float(r.max()) if len(r) else 0.0, "worst_day": float(r.min()) if len(r) else 0.0,
     }

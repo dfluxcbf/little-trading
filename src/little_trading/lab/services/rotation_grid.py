@@ -27,8 +27,10 @@ CASH = (10_000, 15_000, 20_000, 25_000, 30_000)
 PERIODS = (7, 10, 14, 21, 30, 45, 60, 90, 100, 120, 150, 200, 250, 300, 400)
 NS = (4, 5, 6, 7, 8, 9, 10)
 SLICES = (2_000, 3_000, 5_000)  # SEK per company of the adaptive variants
-BROKERS = {"us": ("avanza-mini", "avanza-small", "nordnet-mini", "ibkr-us"),
-           "se": ("avanza-start-se", "avanza-mini-se", "avanza-small-se", "nordnet-mini-se", "ibkr-se")}
+BROKERS = {"us": ("avanza-mini", "avanza-small", "avanza-medium", "avanza-fast", "nordnet-mini", "nordnet-small",
+                  "nordnet-medium"),
+           "se": ("avanza-start-se", "avanza-mini-se", "avanza-small-se", "avanza-medium-se", "avanza-fast-se",
+                  "nordnet-mini-se", "nordnet-small-se", "nordnet-medium-se")}
 YEARS = 5
 MAX_P_RECOMMENDED = 100
 

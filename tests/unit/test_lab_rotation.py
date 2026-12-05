@@ -83,11 +83,15 @@ def test_a_swap_with_nothing_affordable_is_skipped_and_nothing_is_sold():
 @pytest.mark.requirement(REQ)
 def test_the_grid_covers_the_asked_ranges_and_the_report_is_one_self_contained_file(tmp_path):
     g = G.grid()
-    assert len(g) == 6750 and {v.universe for v in g} == {"us", "se"}
+    assert len(g) == 11_250 and {v.universe for v in g} == {"us", "se"}
     assert min(v.cash for v in g) == 10_000 and max(v.cash for v in g) == 30_000
     assert min(v.period for v in g) == 7 and max(v.period for v in g) == 400 and any(v.period == 100 for v in g)
     assert {v.n for v in g} == {0, 4, 5, 6, 7, 8, 9, 10} and max(G.SLICES) > 0
     assert {"avanza-mini", "avanza-start-se", "avanza-mini-se"} <= {v.broker for v in g}
+    brokers_in = {v.broker for v in g}  # only brokers that file the tax of a Swedish resident, every Avanza class included
+    assert not {b for b in brokers_in if "ibkr" in b}
+    assert {"avanza-start-se", "avanza-mini-se", "avanza-small-se", "avanza-medium-se", "avanza-fast-se", "avanza-mini",
+            "avanza-small", "avanza-medium", "avanza-fast"} <= brokers_in
     data = {"us": make_data(), "se": make_data(seed=3)}
     data["se"].name = "se"
     ctx = SimpleNamespace(config={}, service_dir=tmp_path, log=lambda m: None, result=lambda **k: None)
@@ -100,3 +104,19 @@ def test_the_grid_covers_the_asked_ranges_and_the_report_is_one_self_contained_f
     assert {"SPY (SEK)", "Equal weight of the universe"} <= set(results["benchmarks"]["us"])
     assert "<script src" not in html and "http://" not in html.replace("http://www.w3.org/2000/svg", "")
     assert results["variants"][0]["metrics"]["fees"] >= 0 and len(results["variants"][0]["curve"]) == len(results["days"])
+
+
+@pytest.mark.requirement(REQ)
+def test_year_returns_and_fee_loss_are_net_of_fees():
+    d = make_data()
+    v = R.Variant("us", "avanza-mini", 10_000.0, 14, 4)
+    res = R.run(v, d)
+    m = R.metrics(res, d, v)
+    n = max(1, round((d.dates[-1] - d.dates[0]).days / 365.25))
+    assert len(m["year_blocks"]) == n and m["first_year"] == m["year_blocks"][0] and m["last_year"] == m["year_blocks"][-1]
+    assert m["avg_year"] == pytest.approx(sum(m["year_blocks"]) / n)
+    growth = 1.0
+    for b in m["year_blocks"]:
+        growth *= 1 + b
+    assert growth - 1 == pytest.approx(m["return"])  # the yearly blocks chain to the total, which is the equity after fees
+    assert m["fees"] > 0 and m["fees_pct"] == pytest.approx(m["fees"] / 10_000.0)
