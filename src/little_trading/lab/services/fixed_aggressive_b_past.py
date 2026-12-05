@@ -54,7 +54,26 @@ def config(raw: dict) -> dict:
     settings.validate(schema, {k: cfg[k] for k in schema if k in cfg})
     cfg["start"] = date.fromisoformat(str(raw.get("start") or START)).isoformat()
     cfg["min_bars"] = int(raw.get("min_bars", 70))
+    cfg["prices_path"] = raw.get("prices_path") or None
     return cfg
+
+
+def order_broker(db, book: dict, day: str, orders: int, equity: float):
+    """The cost model of one execution. `avanza-start-se` is the Start class while the account has made fewer than
+    `START_ORDERS` orders in the 12 months to `day` (counting this plan's) and its savings are under `START_SAVINGS`; once
+    either is passed the account is Mini (`avanza-mini-se`) for good, as Avanza moves it. Any other broker is itself."""
+    if book["broker"] != "avanza-start-se":
+        return brokers.get(book["broker"]), ""
+    if book.get("mini"):
+        return brokers.get("avanza-mini-se"), ""
+    since = date.fromisoformat(day).replace(year=date.fromisoformat(day).year - 1).isoformat() if day[5:] != "02-29" else day
+    made = db.execute("SELECT COUNT(*) FROM book_orders WHERE book=? AND filled IS NOT NULL AND filled != 'cancelled' "
+                      "AND filled > ?", (book["id"], since)).fetchone()[0]
+    if made + orders > brokers.START_ORDERS or equity >= brokers.START_SAVINGS:
+        book["mini"] = True
+        why = "over 500 orders in 12 months" if made + orders > brokers.START_ORDERS else "savings over 50,000 SEK"
+        return brokers.get("avanza-mini-se"), f"the Start class ends ({why}): Mini from now on"
+    return brokers.get("avanza-start-se"), ""
 
 
 # --- scoring with the models already trained ---------------------------------------------------------------------------
@@ -166,7 +185,6 @@ def approve(plan: dict, held: list[str]) -> list[str]:
 # --- the execution, adapting the plan ---------------------------------------------------------------------------------
 def execute(db, book: dict, panel: Panel, last: int) -> list[dict]:
     """Executes the approved plans whose next session is known, at that session's open, adapting each to what it finds."""
-    bk = brokers.get(book["broker"])
     done = []
     index = {d.isoformat(): i for i, d in enumerate(panel.dates)}
     for decided, status, raw in db.execute("SELECT decided, status, plan FROM book_plans WHERE book=? AND outcome IS NULL "
@@ -176,6 +194,10 @@ def execute(db, book: dict, panel: Panel, last: int) -> list[dict]:
             continue
         f, plan, notes = t + 1, json.loads(raw), []
         day, fx = panel.dates[f].isoformat(), float(panel.usdsek[f])
+        spot = sum(pos["qty"] * pos["price"] * fx for pos in book["positions"].values())
+        bk, why_class = order_broker(db, book, day, len(plan["sell"]) + len(plan["buy"]), book["cash"] + spot)
+        if why_class:
+            notes.append(why_class)
 
         def price(sym):
             if sym not in panel.symbols:
@@ -280,7 +302,7 @@ def run(ctx, models=None) -> None:
         models = saved_models.load(directory)
         if models is None:
             raise Skip(f"no trained models in {directory}/models: train them first")
-    panel = Panel.from_db(str(ctx.snapshot_path), min_bars=cfg["min_bars"])
+    panel = Panel.from_db(str(cfg["prices_path"] or ctx.snapshot_path), min_bars=cfg["min_bars"])
     before = [i for i, d in enumerate(panel.dates) if d.isoformat() < cfg["start"]]
     if not before or before[-1] >= len(panel.dates) - 1:
         raise Skip(f"the snapshot has no sessions around {cfg['start']}")
@@ -288,7 +310,7 @@ def run(ctx, models=None) -> None:
     scorer = Scorer(models, panel)
     if not scorer.active:
         raise Skip("no saved model has skill: the engine would not trade either")
-    bk = brokers.get(cfg["broker"])
+    bk = brokers.get("avanza-mini-se" if cfg["broker"] == "avanza-start-se" else cfg["broker"])  # plans count the dearer fee
     db = ctx.db()
     db.executescript("".join(f"DROP TABLE IF EXISTS {t};" for t in TABLES))
     db.executescript(SCHEMA)

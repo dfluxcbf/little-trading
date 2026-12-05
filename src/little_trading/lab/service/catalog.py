@@ -48,6 +48,9 @@ FIXED_AGGRESSIVE_SETTINGS = {
 # What the FixedAgressiveBPast tab lets the user change (REQ-000000051): the same book, no fixed list, no suggestions
 FIXED_AGGRESSIVE_B_PAST_SETTINGS = {
     **{k: v for k, v in FIXED_AGGRESSIVE_SETTINGS.items() if k not in ("suggestions", "model", "holdings")},
+    "broker": {**FIXED_AGGRESSIVE_SETTINGS["broker"], "choices": list(BROKER_NAMES) + ["avanza-start-se", "avanza-mini-se"],
+               "help": "Courtage and currency fee of every fill. avanza-start-se is for Stockholm stocks only (no courtage for the "
+                       "first 500 orders in 12 months while the savings are under 50,000 SEK, then Mini, 0.25 % and 1 SEK minimum)."},
     "holdings": {"type": "int", "min": 2, "max": 12, "default": 4, "label": "Companies held",
                  "help": "How many companies the book holds; at least 2, so the money is never in one company."},
     "reserve": {"type": "number", "min": 0, "max": 0.5, "default": 0.10, "label": "Cash kept back",
@@ -669,7 +672,7 @@ def lab_phases(trees: dict) -> dict[str, dict]:
         "project": "FixedAgressiveBPast",
         "entry": "little_trading.lab.services.fixed_aggressive_b_past",
         "config": {**{k: v["default"] for k, v in FIXED_AGGRESSIVE_B_PAST_SETTINGS.items()}, "start": "2025-01-01",
-                   "min_bars": 70},
+                   "min_bars": 70, "prices_path": None},
         "settings": FIXED_AGGRESSIVE_B_PAST_SETTINGS,
         "env": "nn",
         "schedule": {"kind": "none"},

@@ -87,6 +87,11 @@ BROKERS = {
     "nordnet-small": Broker("nordnet-small", 0.0015, 49.0, "SEK"),
     "nordnet-medium": Broker("nordnet-medium", 0.00089, 69.0, "SEK"),
 }
+# Avanza, Stockholm stocks, ISK (no currency conversion). Start: no courtage, up to START_ORDERS orders in 12 months and
+# below START_SAVINGS of savings, then the account moves to Mini (0.25 %, 1 SEK minimum, orders under 15,600 SEK).
+STOCKHOLM = {"avanza-start-se": Broker("avanza-start-se", 0.0, 0.0, "SEK", fx_fee=0.0),
+             "avanza-mini-se": Broker("avanza-mini-se", 0.0025, 1.0, "SEK", fx_fee=0.0)}  # not in BROKERS: no USD fills
+START_ORDERS, START_SAVINGS = 500, 50_000.0
 USD = Broker("usd-flat-0.1%", 0.001, 0.0, "USD", fx_fee=0.0, currency="USD")
 DEFAULT = "avanza-mini"
 
@@ -95,6 +100,8 @@ def get(name: str | None) -> Broker:
     """A preset by name; None is the USD account of portfolios started before brokers were modelled."""
     if name is None or name == USD.name:
         return USD
+    if name in STOCKHOLM:
+        return STOCKHOLM[name]
     try:
         return BROKERS[name]
     except KeyError:

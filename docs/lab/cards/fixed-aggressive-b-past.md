@@ -18,6 +18,11 @@ Pass rule: none. It is a replay and not a candidate for the live engine.
 Variants: 1
 Window: 2025-01-01 to the newest snapshot session (not the holdout)
 Leak test: tests/unit/test_lab_fixed_aggressive_b_past.py::test_the_replay_starts_on_the_start_date_trades_any_company_and_uses_no_later_session
+Stockholm variant: set `prices_path` to the file `tools/fetch_stockholm_prices.py` writes (50 large Stockholm companies, SEK bars
+  converted to USD at the day's SEK=X, SPY as calendar) and the broker to `avanza-start-se`: no courtage and no currency fee
+  until 500 orders in 12 months or 50,000 SEK of savings, then `avanza-mini-se` for good (0.25 %, 1 SEK minimum). The restricted
+  list applies as always. Run with it, the replay ended at 10,925 SEK (+9.3 %, 3,807 SEK of Mini fees after the Start class ended
+  on 2025-11-14) against 7,710 SEK with Mini all along and 7,816 SEK on the US snapshot at Avanza's US-stock costs.
 Notes: The saved models were trained on data up to 2026-11-25, which includes 2025, and the snapshot holds only today's
   companies, so the replay is optimistic. News models are left out (no headline history). Daily trading at 10,000 SEK pays the
   courtage minimum on every fill; read the fees in the tab.

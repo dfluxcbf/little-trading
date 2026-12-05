@@ -131,3 +131,40 @@ def test_the_saved_models_on_disk_predict_as_the_engine_models_do(tmp_path):
     assert loaded.models["price-logistic"].model.predict(x) == pytest.approx(cal.predict(x))
     assert loaded.models["technical"].model.predict([0.2, -0.1, 0.3]) == pytest.approx(TechnicalRule().predict([0.2, -0.1, 0.3]))
     assert saved_models.load(str(tmp_path / "none")) is None
+
+
+@pytest.mark.requirement(REQ)
+def test_the_start_class_is_free_until_500_orders_in_12_months_or_50000_sek_and_then_mini_for_good():
+    from little_trading import broker
+    db = sqlite3.connect(":memory:")
+    db.executescript(PAST.SCHEMA)
+    book = {"id": 1, "broker": "avanza-start-se"}
+    start = broker.get("avanza-start-se")
+    assert start.buy(10, 250.0, 1.0)["fee"] == 0.0 and broker.get("avanza-mini-se").buy(10, 250.0, 1.0)["fee"] == pytest.approx(6.25)
+    for i in range(499):  # 499 orders filled in the last 12 months
+        db.execute("INSERT INTO book_orders (book, decided, symbol, side, filled) VALUES (1, 'x', ?, 'BUY', '2026-06-01')", (f"S{i}",))
+    bk, why = PAST.order_broker(db, book, "2026-06-10", 1, 20_000.0)
+    assert bk.name == "avanza-start-se" and why == ""
+    bk, why = PAST.order_broker(db, book, "2026-06-10", 2, 20_000.0)  # the plan would be the 501st order
+    assert bk.name == "avanza-mini-se" and "500 orders" in why
+    assert PAST.order_broker(db, book, "2030-01-01", 1, 20_000.0)[0].name == "avanza-mini-se"  # never back to Start
+    assert PAST.order_broker(db, {"id": 2, "broker": "avanza-start-se"}, "2026-06-10", 1, 50_000.0)[0].name == "avanza-mini-se"
+    assert PAST.order_broker(db, {"id": 3, "broker": "avanza-mini"}, "2026-06-10", 1, 1.0)[0].name == "avanza-mini"
+
+
+@pytest.mark.requirement(REQ)
+def test_the_replay_reads_the_price_file_it_is_given_and_never_a_restricted_company(snap, tmp_path):
+    import shutil
+    path = tmp_path / "other.db"
+    shutil.copy(next((snap.root / "snapshots").glob("*/prices.db")), path)
+    path.chmod(0o600)  # the snapshot is read-only
+    con = sqlite3.connect(path)
+    con.execute("UPDATE prices SET symbol='ERIC-B.ST' WHERE symbol='S3'")  # a Stockholm name in a file of its own
+    con.commit()
+    con.close()
+    PAST.run(ctx_for(snap.root, "fixed-aggressive-b-past", cfg(snap.days[100], account=1_000_000, prices_path=str(path),
+                                                              broker="avanza-start-se"), "r1"), models=saved_models())
+    db = sqlite3.connect(snap.root / "services" / "fixed-aggressive-b-past" / "service.db")
+    assert db.execute("SELECT COUNT(*) FROM book_scores WHERE symbol='ERIC-B.ST'").fetchone()[0] > 0
+    notes = [o for (o,) in db.execute("SELECT outcome FROM book_plans WHERE outcome LIKE '%Start class ends%'")]
+    assert len(notes) == 1 and "savings over 50,000 SEK" in notes[0]  # 1,000,000 SEK is Mini from the first order
