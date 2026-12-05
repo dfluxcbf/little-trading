@@ -118,8 +118,10 @@ touch the live server. The lab manages **services**, one per alternative or impr
   real scores, `symbols` and `min_bars` in the config choose the panel). Rule in `lab/fixed_aggressive.py`.
 - `fixed-aggressive-b-past` (lab project FixedAgressiveBPast, REQ-000000051, card `docs/lab/cards/fixed-aggressive-b-past.md`): the
   FixedAgressive swap replayed from 2025-01-01 with 10,000 SEK on every scored company (no fixed list), session by session with the
-  book code of `fixed-aggressive` (`fill`, `mark`, `mature`) and the same tab view; the trees are refitted every 21 sessions on rows
-  whose labels were known (setting `refit_every`), momentum is the alternative. Manual, no schedule; a run replaces the last replay.
+  book code of `fixed-aggressive` (`fill`, `mark`, `mature`) and the same tab view; scored by the engine's saved models (`models/current.json`,
+  `training.ModelSet`; price models, as `Trader.decide`), never refitted. Each decision is a plan approved before any order exists
+  (`approve`: reserve kept, budgets proportional to expected growth, cap per company, at least 2 holdings; table `book_plans`) and
+  adapted at the open (`execute`: spares replace what cannot be bought, leftover cash by weight). Manual; a run replaces the last replay.
 - First services: `snapshot` and `shadow-champion` (forward scores of the control models, the yardstick for every other
   scorer). The bake-off harness (`python -m little_trading.lab`) is unchanged.
 

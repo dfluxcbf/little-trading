@@ -40,21 +40,76 @@ def test_the_catalog_entry_has_no_fixed_list_no_schedule_and_the_projects_title(
         == ["fixed-aggressive-b-past"]
 
 
+def saved_models(skill=0.02):
+    from little_trading import features as F
+    from little_trading.learners import Logistic
+    from little_trading.training import ModelSet, TrainedModel
+    w = [0.0] * len(F.NAMES)
+    w[F.NAMES.index("ret_20")] = 1.0
+    lg = Logistic(F.NAMES, w, 0.0, [0.0] * len(w), [0.05] * len(w))
+    return ModelSet({"price-logistic": TrainedModel("price-logistic", lg, 1.0, {"skill": skill, "base_rate": 0.5}, "price")}, "t")
+
+
 @pytest.mark.requirement(REQ)
-def test_the_replay_starts_on_the_start_date_trades_any_company_and_uses_no_later_session(snap):
+def test_the_replay_uses_the_saved_models_starts_on_the_date_and_keeps_cash_back(snap):
     start = snap.days[100]
-    model = FakeModel()
-    ctx = ctx_for(snap.root, "fixed-aggressive-b-past", cfg(start, model="trees", refit_every=30, account=1_000_000), "r1")
-    PAST.run(ctx, make=lambda n, c: model)
+    PAST.run(ctx_for(snap.root, "fixed-aggressive-b-past", cfg(start, account=1_000_000), "r1"), models=saved_models())
     db = sqlite3.connect(snap.root / "services" / "fixed-aggressive-b-past" / "service.db")
     book = json.loads(db.execute("SELECT value FROM book_state WHERE key='book'").fetchone()[0])
-    assert book["account"] == 1_000_000 and book["started"] == snap.days[99].isoformat()
-    days = [r[0] for r in db.execute("SELECT day FROM book_equity ORDER BY day")]
-    assert days[0] == snap.days[99].isoformat() and days[-1] == snap.days[-1].isoformat()
-    first_fill = db.execute("SELECT MIN(filled) FROM book_orders WHERE filled != 'cancelled'").fetchone()[0]
-    assert first_fill == start.isoformat()  # decided at the close before the start, filled at the start's open
-    held = {r[0] for r in db.execute("SELECT symbol FROM book_orders WHERE side='BUY' AND filled != 'cancelled'")}
-    assert len(held) > 4  # the daily swap rotates through companies, none of them a fixed list
-    assert model.fit_end is not None and model.fit_end < len(snap.days) - 1
-    PAST.run(ctx_for(snap.root, "fixed-aggressive-b-past", cfg(start, model="trees"), "r2"), make=lambda n, c: FakeModel())
+    assert book["started"] == snap.days[99].isoformat()
+    first = db.execute("SELECT MIN(filled) FROM book_orders WHERE filled != 'cancelled'").fetchone()[0]
+    assert first == start.isoformat()  # decided at the close before the start, filled at the start's open
+    assert db.execute("SELECT COUNT(DISTINCT symbol) FROM book_orders WHERE side='BUY' AND filled != 'cancelled'").fetchone()[0] > 4
+    for cash, equity in db.execute("SELECT cash, equity FROM book_equity"):  # the reserve is never spent
+        assert cash >= 0.099 * equity or cash >= equity - 1  # the first session is all cash
+    assert min(len(json.loads(h)) for (h,) in db.execute("SELECT holdings FROM book_equity WHERE day > ?", (snap.days[102].isoformat(),))) >= 2
+    PAST.run(ctx_for(snap.root, "fixed-aggressive-b-past", cfg(start, account=1_000_000), "r2"), models=saved_models())
     assert db.execute("SELECT COUNT(DISTINCT run_id) FROM book_runs").fetchone()[0] == 1  # a run replaces the last replay
+
+
+@pytest.mark.requirement(REQ)
+def test_a_score_uses_no_session_after_it(snap):
+    from little_trading.lab.panel import Panel
+    panel = Panel.from_db(str(snap.root / "snapshots" / (snap.root / "snapshots" / "CURRENT").read_text().strip() / "prices.db"), min_bars=70)
+    t = 120
+    now = PAST.Scorer(saved_models(), panel).score(t)
+    panel.close[t + 1:] *= 3.0  # a different future
+    panel.open[t + 1:] *= 3.0
+    assert now and now == PAST.Scorer(saved_models(), panel).score(t)
+
+
+@pytest.mark.requirement(REQ)
+def test_money_is_split_by_expected_growth_and_a_plan_that_overspends_is_refused():
+    w = PAST.weights_for([0.6, 0.2, 0.2])
+    assert sum(w) == pytest.approx(1) and w[0] > w[1] == w[2] and min(w) >= 0.5 / 3 / 1.01
+    assert PAST.weights_for([-1, -2]) == pytest.approx([0.5, 0.5]) and PAST.weights_for([]) == []
+    plan = {"buy": [{"symbol": "A", "budget": 600}, {"symbol": "B", "budget": 600}], "spendable": 900, "equity": 1000,
+            "reserve": 100, "cap": 700, "sell": [], "min_holdings": 2}
+    assert "the budgets exceed the spendable cash" in PAST.approve(plan, [])
+    plan = {**plan, "buy": [{"symbol": "A", "budget": 450}, {"symbol": "B", "budget": 450}]}
+    assert PAST.approve(plan, []) == []
+    assert PAST.approve({**plan, "buy": plan["buy"][:1]}, []) != []  # one company only
+
+
+@pytest.mark.requirement(REQ)
+def test_a_plan_is_adapted_when_a_company_cannot_be_bought(snap):
+    from little_trading.lab.panel import Panel
+    from little_trading import broker
+    path = snap.root / "snapshots" / (snap.root / "snapshots" / "CURRENT").read_text().strip() / "prices.db"
+    panel = Panel.from_db(str(path), min_bars=70)
+    t = 100
+    db = sqlite3.connect(":memory:")
+    db.executescript(PAST.SCHEMA)
+    book = {"id": 1, "broker": "avanza-mini", "cash": 1_000_000.0, "positions": {}, "account": 1_000_000.0}
+    j = panel.symbols.index("S1")
+    panel.open[t + 1, j] = 1e9  # a share no budget can buy
+    plan = {"asof": panel.dates[t].isoformat(), "sell": [], "reserve_frac": 0.1, "max_position": 0.5, "min_holdings": 2,
+            "buy": [{"symbol": s, "score": 1.0, "weight": 1 / 3, "budget": 300_000} for s in ("S1", "S2", "S3")], "spares": ["S4", "S5"]}
+    db.execute("INSERT INTO book_plans VALUES (1, ?, 'approved', ?, NULL)", (plan["asof"], json.dumps(plan)))
+    for s in ("S1", "S2", "S3"):
+        db.execute("INSERT INTO book_orders (book, decided, symbol, side, score) VALUES (1, ?, ?, 'BUY', 1.0)", (plan["asof"], s))
+    PAST.execute(db, book, panel, t + 1)
+    assert "S1" not in book["positions"] and "S4" in book["positions"] and len(book["positions"]) == 3  # the spare took its place
+    status, out = db.execute("SELECT status, outcome FROM book_plans").fetchone()
+    assert status == "adapted" and any("S4 replaces S1" in n for n in json.loads(out)["notes"])
+    assert book["cash"] >= 0.1 * 1_000_000 - 1  # the reserve survived the execution

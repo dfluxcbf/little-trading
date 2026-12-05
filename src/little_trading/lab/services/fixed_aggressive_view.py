@@ -79,6 +79,8 @@ def view(db: sqlite3.Connection) -> dict:
         series = [{"name": "book", "points": [[r[0], r[3] / book["account"] - 1] for r in eq]},
                   {"name": "SPY", "points": [[r[0], r[4] / book["start_spy"] - 1] for r in eq if r[4]]},
                   {"name": "fixed list, equal weight", "points": [[r[0], r[5] - 1] for r in eq if r[5] is not None]}]
+    plans = db.execute("SELECT decided, status, plan, outcome FROM book_plans WHERE book=? ORDER BY decided DESC LIMIT 60",
+                       (bid,)).fetchall() if "book_plans" in tables else []
     holdings = json.loads(latest[6]) if latest else {}
     sections = [
         {"title": "Holdings", "note": f"Marked at the close of {latest[0]}." if latest else "",
@@ -89,6 +91,15 @@ def view(db: sqlite3.Connection) -> dict:
         {"title": "Orders for the next open", "note": "Decided after the last close; filled at the next session's open.",
          "columns": [["Decided", "text"], ["Side", "text"], ["Symbol", "text"], ["Score", "score"]],
          "rows": [list(p) for p in pending]},
+        *([{"title": "Plans", "note": "Each plan is approved after a close, before any order exists, then adapted at the open "
+            "where it cannot be followed. Budgets are SEK per company to buy.",
+            "columns": [["Decided", "text"], ["Status", "text"], ["Sell", "text"], ["Buy (budget)", "text"],
+                        ["Kept back (SEK)", "money"], ["Adapted at the open", "text"]],
+            "rows": [[p[0], p[1], ", ".join(json.loads(p[2])["sell"]),
+                      ", ".join(f"{b['symbol']} {b['budget']:,.0f}" for b in json.loads(p[2])["buy"]),
+                      json.loads(p[2])["reserve"], "; ".join(json.loads(p[3] or "{}").get("notes", [])) or
+                      ("; ".join(json.loads(p[2]).get("checks", [])) if p[1] == "rejected" else "")] for p in plans]}]
+          if plans else []),
         {"title": "Swap suggestions", "note": "Companies outside the fixed list scored above a fixed company, each paired with "
          "the fixed one it would replace. Not traded: judged over the horizon to show whether the fixed list should change.",
          "columns": [["Day", "text"], ["Add", "text"], ["Replace", "text"], ["Score gap", "score"],

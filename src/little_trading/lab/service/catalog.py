@@ -47,9 +47,13 @@ FIXED_AGGRESSIVE_SETTINGS = {
 }
 # What the FixedAgressiveBPast tab lets the user change (REQ-000000051): the same book, no fixed list, no suggestions
 FIXED_AGGRESSIVE_B_PAST_SETTINGS = {
-    **{k: v for k, v in FIXED_AGGRESSIVE_SETTINGS.items() if k not in ("suggestions",)},
-    "refit_every": {"type": "int", "min": 1, "max": 250, "default": 21, "label": "Sessions between model fits",
-                    "help": "The trees are refitted this often on rows whose labels were known (momentum is never fitted)."},
+    **{k: v for k, v in FIXED_AGGRESSIVE_SETTINGS.items() if k not in ("suggestions", "model", "holdings")},
+    "holdings": {"type": "int", "min": 2, "max": 12, "default": 4, "label": "Companies held",
+                 "help": "How many companies the book holds; at least 2, so the money is never in one company."},
+    "reserve": {"type": "number", "min": 0, "max": 0.5, "default": 0.10, "label": "Cash kept back",
+                "help": "Share of the equity that is never spent on a purchase."},
+    "max_position": {"type": "number", "min": 0.1, "max": 1, "default": 0.40, "label": "Largest position",
+                     "help": "Share of the equity one company may be bought for."},
 }
 
 
@@ -658,14 +662,14 @@ def lab_phases(trees: dict) -> dict[str, dict]:
     }
     out["fixed-aggressive-b-past"] = {
         "title": "FixedAgressiveBPast: the FixedAgressive daily swap replayed from 2025-01-01 on every company, from 10,000 SEK",
-        "hypothesis": "what the daily swap (sell the weakest holding, buy the best-scored company not held, no fixed list) "
-                      "would have earned net of fees had it started on 2025-01-01; it trains and selects nothing, so it "
-                      "passes or fails no gate",
+        "hypothesis": "what the daily swap (sell the weakest holding, buy the best-scored company not held, no fixed list), "
+                      "scored by the models the engine already trained and never refitted, would have earned net of fees had it "
+                      "started on 2025-01-01; it trains and selects nothing, so it passes or fails no gate",
         "kind": "experiment",
         "project": "FixedAgressiveBPast",
         "entry": "little_trading.lab.services.fixed_aggressive_b_past",
         "config": {**{k: v["default"] for k, v in FIXED_AGGRESSIVE_B_PAST_SETTINGS.items()}, "start": "2025-01-01",
-                   "trees_params": trees, "min_bars": 70},
+                   "min_bars": 70},
         "settings": FIXED_AGGRESSIVE_B_PAST_SETTINGS,
         "env": "nn",
         "schedule": {"kind": "none"},
